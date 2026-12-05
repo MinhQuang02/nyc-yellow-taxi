@@ -17,7 +17,8 @@ def load_stg_yellow_trips(run: dict, *args, **kwargs):
     source_file, source_month, load_run_id, load_timestamp, batch_id), then check
     file rows == inserted rows. A month already in staging from the same file is
     skipped unless forced. Every month gets a row in etl.etl_run_log. A failing
-    month is rolled back and logged, the others continue; the block fails at the end.
+    month is rolled back and logged, the others continue; later steps are then
+    skipped (watermark kept) and etl_run_summary fails the pipeline.
     """
     results, failures, batch_id = [], [], 0
     with connect() as con:
@@ -39,5 +40,7 @@ def load_stg_yellow_trips(run: dict, *args, **kwargs):
             results.append({'source_month': p['source_month'], **{k: info.get(k) for k in ('status', 'rows_read', 'rows_loaded')}})
 
     if failures:
-        raise RuntimeError(f'{len(failures)} month(s) failed (see etl.etl_run_log): ' + ' | '.join(failures))
+        # Not raised here: the dbt steps log 'skipped', the watermark is kept,
+        # and etl_run_summary fails the pipeline with the full list.
+        print(f'{len(failures)} month(s) failed (see etl.etl_run_log): ' + ' | '.join(failures))
     return {**run, 'yellow_trips': results}

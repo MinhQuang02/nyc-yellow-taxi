@@ -1,8 +1,9 @@
 """Operational metadata in schema etl (design doc §6, Bảng 37–39).
 
     etl.source_config – one row per source declared in config.toml
-    etl.watermark     – last contiguous month loaded + tested + exported
-                        (only advanced by task 1.5 after dbt tests pass)
+    etl.watermark     – last contiguous month loaded + tested
+                        (advanced by orchestration.update_watermark only after
+                        both dbt test passes succeed)
     etl.etl_run_log   – one row per (run_id, step_name, source_month)
 """
 
@@ -18,9 +19,10 @@ import duckdb
 from mage_taxi.utils.etl.settings import PIPELINE_NAME, load_config
 
 # Step names written to etl.etl_run_log.step_name.
-# load_staging / dbt_clean / dbt_dds / dbt_test / export come from the design
-# doc; the zone sources get their own names because the log has no source
-# column and (run_id, step_name, source_month) must stay unique.
+# load_staging / dbt_clean / dbt_dds / dbt_test come from the design doc (no
+# export step: Power BI reads dds over ODBC). The zone sources get their own
+# names because the log has no source column and (run_id, step_name,
+# source_month) must stay unique. dbt_* and update_watermark: orchestration.py.
 STEP_LOAD_STAGING = "load_staging"            # Yellow Taxi, one row per source_month
 STEP_LOAD_ZONE_LOOKUP = "load_zone_lookup"    # Taxi Zone Lookup CSV (source_month NULL)
 STEP_CHECK_SHAPEFILE = "check_zone_shapefile" # Taxi Zones Boundary (source_month NULL)

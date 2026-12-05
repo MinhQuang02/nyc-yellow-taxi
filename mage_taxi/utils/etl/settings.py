@@ -35,17 +35,20 @@ def duckdb_path() -> str:
     return os.environ.get("DUCKDB_PATH") or str(repo_path(load_config()["warehouse"]["path"]))
 
 
-def connect(path: str | None = None) -> duckdb.DuckDBPyConnection:
+def connect(path: str | None = None, read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """Open the shared warehouse with the same settings dbt uses (profiles.yml).
 
     Always use it as a context manager so the single-writer lock is released:
         with connect() as con: ...
+    read_only=True takes a shared lock (other readers such as Power BI ODBC may
+    stay open) and is used after the watermark step has closed the writer.
     """
     path = path or duckdb_path()
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path("/tmp/duckdb_spill").mkdir(parents=True, exist_ok=True)
     return duckdb.connect(
         path,
+        read_only=read_only,
         config={
             "memory_limit": os.environ.get("DUCKDB_MEMORY_LIMIT", "6GB"),
             "temp_directory": "/tmp/duckdb_spill",

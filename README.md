@@ -43,8 +43,8 @@ docker compose run --rm shell -c "python scripts/download_tlc_data.py"
 
 docker compose up -d                 # Mage UI: http://localhost:6789
 
-# Nạp Source -> Staging (24 tháng, ~1 phút)
-docker compose exec mage mage run mage_taxi nyc_taxi_etl
+# Chạy ETL: Source -> Staging -> dbt -> dbt test -> watermark (lần đầu ~1–2 phút)
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --test
 ```
 
 Kết quả mong đợi của `check_env.py`: `11/11 checks passed`. Script kiểm tra phiên bản, file nguồn (265 zone, 263 polygon), quyền đọc/ghi DuckDB, extension spatial, geopandas, Mage `io_config` → DuckDB, `dbt debug` và `dbt parse`.
@@ -53,44 +53,88 @@ Kết quả mong đợi của `check_env.py`: `11/11 checks passed`. Script ki�
 
 Trong Mage có sẵn pipeline **`env_smoke_test`** (Mage → DuckDB → `dbt debug`) để thử nhanh trên UI. Pipeline này không chứa logic ETL.
 
-## 2b. Pipeline nạp dữ liệu `nyc_taxi_etl` (Người 1 – task 1.2, 1.3, 1.4)
+## 2b. Pipeline ETL `nyc_taxi_etl` (Người 1 – task 1.2 → 1.5)
 
-Các block chạy nối tiếp, vì DuckDB chỉ cho một tiến trình ghi:
+Các block chạy nối tiếp, vì DuckDB chỉ cho một tiến trình ghi. Mỗi bước ghi một dòng vào `etl.etl_run_log`:
 
-| Block | Việc | Ghi vào |
+| Block | `step_name` | Việc |
 |---|---|---|
-| `etl_start_run` | Tạo schema và bảng `etl.*`. Đồng bộ `config.toml` sang `etl.source_config`. Đọc `etl.watermark` rồi lập danh sách tháng cần nạp. Sinh `run_id` | `etl.source_config`, `etl.watermark` |
-| `load_stg_taxi_zone_lookup` | Nạp lại toàn bộ CSV, **chỉ khi nội dung thay đổi**. Nếu không đổi thì ghi `skipped` | `staging.stg_taxi_zone_lookup` |
-| `check_taxi_zones_shapefile` | Kiểm tra đủ file .shp/.shx/.dbf/.prj, CRS NAD83 Long Island, 263 polygon, và mọi LocationID có trong lookup. Shapefile vẫn để ở `data/raw/` để dbt đọc bằng `ST_Read` | log |
-| `load_stg_yellow_trips` | Mỗi tháng là **một giao dịch** gồm `DELETE source_month` và `INSERT` từ parquet, có thêm `source_file`, `source_month`, `load_run_id`, `load_timestamp`, `batch_id`. Sau đó đối soát số dòng file với số dòng đã nạp; lệch thì ROLLBACK. Tháng đã có trong staging từ cùng file sẽ được `skipped` | `staging.stg_yellow_trips` |
-| `etl_run_summary` | Bảng đối soát của lần chạy: số dòng file, số dòng đã nạp và số dòng trong staging, theo từng tháng | — |
+| `etl_start_run` | — | Tạo schema và bảng `etl.*`. Đồng bộ `config.toml` sang `etl.source_config`. Đọc `etl.watermark` rồi lập danh sách tháng cần nạp. Sinh `run_id` |
+| `load_stg_taxi_zone_lookup` | `load_zone_lookup` | Nạp lại toàn bộ CSV vào `staging.stg_taxi_zone_lookup`, **chỉ khi nội dung thay đổi**. Nếu không đổi thì ghi `skipped` |
+| `check_taxi_zones_shapefile` | `check_zone_shapefile` | Kiểm tra đủ file .shp/.shx/.dbf/.prj, CRS NAD83 Long Island, 263 polygon, và mọi LocationID có trong lookup. Shapefile vẫn để ở `data/raw/` để dbt đọc bằng `ST_Read` |
+| `load_stg_yellow_trips` | `load_staging` (mỗi tháng một dòng) | Mỗi tháng là **một giao dịch** gồm `DELETE source_month` và `INSERT` từ parquet vào `staging.stg_yellow_trips`, có thêm `source_file`, `source_month`, `load_run_id`, `load_timestamp`, `batch_id`. Sau đó đối soát số dòng file với số dòng đã nạp; lệch thì ROLLBACK. Tháng đã có trong staging từ cùng file sẽ được `skipped` |
+| `dbt_clean` | `dbt_clean` | `dbt seed` rồi `dbt run --exclude dds`: clean, quarantine, seed `etl.*` (Người 2) |
+| `dbt_dds` | `dbt_dds` | `dbt run --select dds`: 8 dimension và `fact_trip` (Người 3) |
+| `dbt_test` | `dbt_test` | **Lượt test 1:** `dbt test --exclude t12_etl_log_complete`. Danh sách test lỗi được ghi vào `error_message` |
+| `dbt_test_t12` | `dbt_test_t12` | **Lượt test 2:** `dbt test --select t12_etl_log_complete`, truyền `run_id` và danh sách tháng dự kiến. Chạy sau khi dòng `dbt_test` đã được ghi, để T12 kiểm tra được cả dòng đó |
+| `update_watermark` | `update_watermark` | Khi cả hai lượt đạt: đặt `etl.watermark.last_loaded_month` bằng tháng cuối của chuỗi tháng liên tục có trong staging, ghi log, **đóng kết nối ghi**, rồi mở file `read_only` từ một process khác để chứng minh khóa đã được nhả (Power BI Refresh được) |
+| `etl_run_summary` | — | In toàn bộ log của lần chạy, kèm đối soát số dòng theo tháng. **Pipeline báo lỗi ở block này** nếu có bước `failed` |
+
+**Khi có bước lỗi:** các bước phía sau vẫn chạy nhưng chỉ ghi `skipped` với lý do `upstream step failed: <bước>; watermark kept at <giá trị cũ>`. Watermark giữ nguyên, và `etl_run_summary` làm pipeline báo lỗi.
+
+dbt được gọi bằng subprocess. Block Python phải đóng kết nối DuckDB trước khi gọi, xem [mage_taxi/utils/etl/orchestration.py](mage_taxi/utils/etl/orchestration.py).
 
 Staging **giữ nguyên giá trị nguồn**. Chỉ có hai thay đổi: đổi tên `Airport_fee` thành `airport_fee`, và thêm cột `cbd_congestion_fee` = NULL cho các file 2024 (R01). Việc làm sạch thuộc về dbt (Người 2). Model dbt đọc dữ liệu bằng `{{ source('staging', 'stg_yellow_trips') }}`, được khai báo trong [dbt_taxi/models/staging/_sources.yml](dbt_taxi/models/staging/_sources.yml).
 
-**Chọn tháng cần nạp:** lấy các tháng trong khoảng năm của `config.toml` mà lớn hơn `etl.watermark.last_loaded_month`. Watermark chỉ được cập nhật sau khi dbt test đạt (task 1.5). Có thể ép nạp lại bằng biến runtime:
+**Chọn tháng cần nạp:** lấy các tháng trong khoảng năm của `config.toml` mà lớn hơn `etl.watermark.last_loaded_month`. Có thể ép nạp lại bằng biến runtime:
 
 ```bash
-docker compose exec mage mage run mage_taxi nyc_taxi_etl --runtime-vars '{"reload_months": "2024-02,2025-07"}'
-docker compose exec mage mage run mage_taxi nyc_taxi_etl --runtime-vars '{"full_reload": true}'
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --test --runtime-vars '{"reload_months": "2024-02,2025-07"}'
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --test --runtime-vars '{"full_reload": true}'
 ```
 
-Trên UI: mở pipeline → **Run @once** → nhập biến `reload_months` / `full_reload`.
+Trên UI: mở pipeline → **Run @once** → nhập biến `reload_months` / `full_reload`. Cờ `--test` chạy thêm các block test của Mage (265 zone, 263 polygon, khóa ghi đã nhả); không có cờ này, `mage run` vẫn báo lỗi khi có bước `failed`.
+
+### Kiểm thử của Người 1 (task 1.5)
+
+- **Test theo cột** trong [_sources.yml](dbt_taxi/models/staging/_sources.yml), chạy ở lượt 1:
+  - `not_null` cho các cột metadata bắt buộc của `etl.source_config`, `etl.watermark`, `etl.etl_run_log`, và cho các cột lô nạp của hai bảng staging;
+  - `unique` cho khóa của `source_config` và `watermark`;
+  - `accepted_values` cho `etl_run_log.status` (`success`/`failed`/`skipped`) và `source_config.source_type`.
+- **T12** [t12_etl_log_complete.sql](dbt_taxi/tests/t12_etl_log_complete.sql) trả về một dòng cho mỗi vấn đề sau:
+  - tháng dự kiến thiếu dòng `load_staging` hoặc có trạng thái khác `success`/`skipped`;
+  - bước chung thiếu dòng hoặc sai trạng thái. Bước `load_zone_lookup` và `check_zone_shapefile` chấp nhận `success`/`skipped`; bước `dbt_clean`, `dbt_dds` và `dbt_test` phải là `success`;
+  - có bước `failed`;
+  - một bước bị ghi trùng.
+
+  Nếu chạy tay mà không truyền biến, T12 kiểm tra lần chạy gần nhất.
+
+> **Người 2, 3 khi phát triển:** dùng `dbt build --exclude t12_etl_log_complete`. T12 kiểm tra nhật ký của lần chạy Mage gần nhất, nên sẽ báo lỗi nếu lần chạy đó lỗi, không liên quan đến model đang viết.
+
+**Thử tình huống test lỗi** (demo "test lỗi → watermark giữ nguyên"):
+
+```bash
+printf 'select 1 as simulated_failure\n' > dbt_taxi/tests/tmp_simulated_failure.sql
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --test   # dbt_test failed, watermark giữ nguyên
+rm dbt_taxi/tests/tmp_simulated_failure.sql
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --test   # đạt, watermark được cập nhật
+```
 
 **Truy vết một lần chạy** (`etl.etl_run_log`, mỗi dòng ứng với một `run_id` × `step_name` × `source_month`):
 
 ```sql
--- Các lần chạy và bước bị lỗi
+-- Các bước bị lỗi
 SELECT run_id, step_name, source_month, status, rows_read, rows_loaded, error_message
 FROM etl.etl_run_log WHERE status = 'failed' ORDER BY started_at DESC;
+
+-- Kết quả test và watermark theo từng lần chạy
+SELECT run_id, step_name, status, rows_loaded AS ok, rows_rejected AS failed, error_message
+FROM etl.etl_run_log
+WHERE step_name IN ('dbt_test', 'dbt_test_t12', 'update_watermark') ORDER BY started_at;
+SELECT * FROM etl.watermark;
 
 -- Đối soát số dòng theo file
 SELECT source_month, source_file, count(*) AS rows_in_staging
 FROM staging.stg_yellow_trips GROUP BY ALL ORDER BY 1;
 ```
 
-`step_name` gồm `load_staging` (theo tháng), `load_zone_lookup` và `check_zone_shapefile`. Task 1.5 sẽ thêm `dbt_clean`, `dbt_dds`, `dbt_test` và `export`. `status` có ba giá trị: `success`, `failed`, `skipped`.
+`status` có ba giá trị: `success`, `failed`, `skipped`. Với các bước dbt, `rows_loaded` là số node/test đạt và `rows_rejected` là số node/test lỗi.
 
-Kết quả đã kiểm chứng: 24 tháng với **89.892.322 dòng**, khớp báo cáo profiling. Zone lookup có 265 dòng, shapefile có 263 polygon. Chạy lại thì 25/26 bước là `skipped`. Ép nạp lại một tháng cho ra đúng số dòng cũ.
+Kết quả đã kiểm chứng:
+- 24 tháng với **89.892.322 dòng**, khớp báo cáo profiling. Zone lookup có 265 dòng, shapefile có 263 polygon.
+- Ép nạp lại một tháng cho ra đúng số dòng cũ.
+- Có test lỗi: watermark giữ nguyên (NULL, sau đó 2025-12-01).
+- Test đạt: watermark chuyển NULL → 2025-12-01, và file mở được `read_only` từ process khác.
 
 ## 3. Cấu trúc thư mục
 
@@ -104,8 +148,8 @@ Kết quả đã kiểm chứng: 24 tháng với **89.892.322 dòng**, khớp b�
 │   ├── taxi_zone_lookup.csv   #   265 zone
 │   └── taxi_zones/            #   shapefile 263 polygon (EPSG:2263)
 ├── mage_taxi/                 # Project Mage: pipelines, data_loaders, transformers, custom…
-│   ├── pipelines/nyc_taxi_etl #   pipeline Source -> Staging (+ dbt/test/watermark ở 1.5)
-│   ├── utils/etl/             #   code dùng chung: settings, metadata (etl.*), staging loaders
+│   ├── pipelines/nyc_taxi_etl #   pipeline Source -> Staging -> dbt -> test -> watermark
+│   ├── utils/etl/             #   code dùng chung: settings, metadata (etl.*), staging, orchestration (dbt/watermark)
 │   └── io_config.yaml         #   profile DuckDB (đọc DUCKDB_PATH)
 ├── dbt_taxi/                  # Project dbt (cũng được mount vào mage_taxi/dbt/dbt_taxi)
 │   ├── models/staging/        #   _sources.yml (staging + etl), stg_yellow_trips_clean, reject_yellow_trips
@@ -121,7 +165,7 @@ Kết quả đã kiểm chứng: 24 tháng với **89.892.322 dòng**, khớp b�
 
 | Người | Làm việc chủ yếu ở |
 |---|---|
-| 1 – Nạp nguồn, metadata, điều phối | `mage_taxi/` (pipelines, data_loaders), `config.toml`, `dbt_taxi/tests/t12_*` |
+| 1 – Nạp nguồn, metadata, điều phối | `mage_taxi/` (pipelines, data_loaders, custom, utils/etl), `config.toml`, `_sources.yml`, `dbt_taxi/tests/t12_*` |
 | 2 – Clean, Quarantine, quy tắc | `dbt_taxi/models/staging/`, `dbt_taxi/seeds/`, `tests/t01_*`, `t10_*` |
 | 3 – Dimension, fact | `dbt_taxi/models/dds/`, `tests/t02_*`, `t03_*`, `t09_*` |
 | 4 – Power BI | `powerbi/`, [powerbi/README.md](powerbi/README.md) |
@@ -136,7 +180,7 @@ Kết quả đã kiểm chứng: 24 tháng với **89.892.322 dòng**, khớp b�
 | Shell (python, dbt, duckdb CLI) | `docker compose run --rm shell` |
 | Truy vấn nhanh DW | `docker compose run --rm shell -c "duckdb -readonly warehouse/nyc_taxi.duckdb"` |
 | dbt docs (lineage) | `docker compose --profile docs up dbt-docs` → http://localhost:8080 |
-| Chạy pipeline Mage từ CLI | `docker compose exec mage mage run mage_taxi <pipeline>` |
+| Chạy pipeline Mage từ CLI | `docker compose exec mage mage run mage_taxi <pipeline> --test` |
 | Build lại sau khi đổi phiên bản | `docker compose build && docker compose up -d` |
 
 Bên trong container, repo nằm ở `/home/src` và DuckDB nằm ở `/home/src/warehouse/nyc_taxi.duckdb`. Biến môi trường `DUCKDB_PATH` đã được đặt sẵn.

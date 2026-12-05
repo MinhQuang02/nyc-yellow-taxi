@@ -53,7 +53,7 @@ blocks:
   color: null
   configuration: {}
   downstream_blocks:
-  - etl_run_summary
+  - dbt_clean
   executor_config: null
   executor_type: local_python
   has_callback: false
@@ -69,6 +69,91 @@ blocks:
 - all_upstream_blocks_executed: false
   color: null
   configuration: {}
+  downstream_blocks:
+  - dbt_dds
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: dbt_clean
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - load_stg_yellow_trips
+  uuid: dbt_clean
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - dbt_test
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: dbt_dds
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - dbt_clean
+  uuid: dbt_dds
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - dbt_test_t12
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: dbt_test
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - dbt_dds
+  uuid: dbt_test
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - update_watermark
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: dbt_test_t12
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - dbt_test
+  uuid: dbt_test_t12
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - etl_run_summary
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: update_watermark
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - dbt_test_t12
+  uuid: update_watermark
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
   downstream_blocks: []
   executor_config: null
   executor_type: local_python
@@ -80,7 +165,7 @@ blocks:
   timeout: null
   type: custom
   upstream_blocks:
-  - load_stg_yellow_trips
+  - update_watermark
   uuid: etl_run_summary
 cache_block_output_in_memory: false
 callbacks: []
@@ -88,8 +173,9 @@ concurrency_config: {}
 conditionals: []
 created_at: '2026-12-05 08:04:46.302738+00:00'
 data_integration: null
-description: 'ETL NYC Yellow Taxi: Source -> Staging (1.2–1.4). Cac buoc dbt/test/watermark
-  (1.5) se noi tiep sau etl_run_summary.'
+description: 'ETL NYC Yellow Taxi (Nguoi 1, tasks 1.2-1.5): Source -> Staging -> dbt
+  clean/DDS -> dbt test (pass 1 + T12) -> watermark. Blocks run in sequence (DuckDB:
+  1 writer).'
 executor_config: {}
 executor_count: 1
 executor_type: null

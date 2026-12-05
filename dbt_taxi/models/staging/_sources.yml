@@ -1,6 +1,7 @@
 # Tables loaded by the Mage pipeline nyc_taxi_etl (Người 1, tasks 1.2–1.4).
 # dbt models read them with {{ source('staging', 'stg_yellow_trips') }} etc.
-# Column tests on these sources are added in task 1.5 / 2.5.
+# Task 1.5: not_null on required metadata columns, accepted_values on the log
+# status (Bảng 40). Run in test pass 1 (dbt test --exclude t12_etl_log_complete).
 version: 2
 
 sources:
@@ -50,14 +51,19 @@ sources:
             description: Present from 2025 files; NULL for 2024 files (R01).
           - name: source_file
             description: Parquet file name the row came from.
+            data_tests: [not_null]
           - name: source_month
             description: First day of the file's month (from the file name), used for per-file reconciliation.
+            data_tests: [not_null]
           - name: load_run_id
             description: etl.etl_run_log.run_id of the run that loaded this month.
+            data_tests: [not_null]
           - name: load_timestamp
             description: When the month was written to staging.
+            data_tests: [not_null]
           - name: batch_id
             description: Position of the month in that run's plan (1..n).
+            data_tests: [not_null]
 
       - name: stg_taxi_zone_lookup
         description: Taxi Zone Lookup CSV as-is (265 rows incl. 264 Unknown / 265 Outside of NYC), Bảng 36.
@@ -67,7 +73,9 @@ sources:
           - name: Zone
           - name: service_zone
           - name: load_run_id
+            data_tests: [not_null]
           - name: load_timestamp
+            data_tests: [not_null]
 
   - name: etl
     schema: etl
@@ -75,12 +83,58 @@ sources:
     tables:
       - name: source_config
         description: One row per source in config.toml (Bảng 37). Synced at the start of every run.
+        columns:
+          - name: source_name
+            data_tests: [not_null, unique]
+          - name: source_type
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [parquet, csv, shapefile]
+          - name: path_pattern
+            data_tests: [not_null]
+          - name: start_year
+            data_tests: [not_null]
+          - name: end_year
+            data_tests: [not_null]
+          - name: enabled
+            data_tests: [not_null]
       - name: watermark
         description: >
           Last month of the contiguous chain loaded, tested and exported (Bảng 38).
-          Advanced only after dbt tests pass (task 1.5).
+          Advanced by the Mage step update_watermark only after both dbt test passes
+          succeed; last_loaded_month stays NULL until the first successful run.
+        columns:
+          - name: source_system
+            data_tests: [not_null, unique]
+          - name: last_loaded_month
+          - name: last_run_id
+          - name: updated_at
       - name: etl_run_log
         description: >
           One row per (run_id, step_name, source_month) (Bảng 39). step_name:
-          load_staging (per month), load_zone_lookup, check_zone_shapefile, and later
-          dbt_clean, dbt_dds, dbt_test, export. status: success | failed | skipped.
+          load_staging (per month), load_zone_lookup, check_zone_shapefile, dbt_clean,
+          dbt_dds, dbt_test, dbt_test_t12, update_watermark (source_month NULL).
+          Completeness per run is checked by T12 (tests/t12_etl_log_complete.sql).
+        columns:
+          - name: run_id
+            data_tests: [not_null]
+          - name: pipeline_name
+            data_tests: [not_null]
+          - name: step_name
+            data_tests: [not_null]
+          - name: source_month
+            description: Month of a load_staging row; NULL for run-wide steps.
+          - name: started_at
+            data_tests: [not_null]
+          - name: finished_at
+            data_tests: [not_null]
+          - name: status
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [success, failed, skipped]
+          - name: error_message
+            description: Error text for failed rows; reason / note for skipped and some success rows.
