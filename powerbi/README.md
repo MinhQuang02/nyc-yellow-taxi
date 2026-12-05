@@ -19,7 +19,11 @@ Script thực hiện:
 1. Tải `duckdb_odbc-windows-amd64.zip` v1.5.6.0 vào `%LOCALAPPDATA%\duckdb_odbc\v1.5.6.0`. Không xóa thư mục này, vì driver được nạp từ đây.
 2. Chạy `odbc_install.exe`. Bước này cần đồng ý UAC (quyền admin) và đăng ký driver tên `DuckDB Driver`.
 3. Tạo User DSN 64-bit **`NYC_Taxi_DW`** với `Database=<repo>\warehouse\nyc_taxi.duckdb` và `access_mode=read_only`.
-4. Thử kết nối và in phiên bản DuckDB cùng danh sách schema. Kết quả mong đợi: `OK DuckDB v1.5.6 via ODBC | schemas: dds, etl, main, quarantine, staging`.
+4. Thử kết nối. Kết quả mong đợi: `OK DuckDB v1.5.6 via ODBC | access_mode: read_only | schemas: dds, etl, main, quarantine, staging`. Script báo lỗi nếu DSN không ở chế độ `read_only`.
+
+Driver DuckDB chỉ lưu khóa `database` khi tạo DSN, nên script ghi `access_mode=read_only` trực tiếp vào registry `HKCU\Software\ODBC\ODBC.INI\NYC_Taxi_DW`. Nếu tạo DSN bằng tay qua `odbcad32.exe`, hãy thêm giá trị chuỗi này bằng tay.
+
+Máy nào đã chạy script phiên bản cũ (trước commit sửa lỗi này) thì DSN đang ở chế độ đọc/ghi. Chạy lại `setup_duckdb_odbc.ps1 -SkipInstall` để sửa.
 
 Nếu repo nằm ở đường dẫn khác trên máy bạn, chạy lại script hoặc thêm `-Database <đường dẫn>`. Nếu chỉ muốn tạo lại DSN mà không cài driver, thêm `-SkipInstall`.
 

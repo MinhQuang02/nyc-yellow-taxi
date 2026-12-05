@@ -66,25 +66,32 @@ if ($driverDll -notlike "*v$OdbcVersion*") {
 if (-not (Test-Path $Database)) {
     Write-Warning "$Database does not exist yet. Create it first: docker compose run --rm shell -c `"python scripts/check_env.py`""
 }
-$props = @("Database=$Database", "access_mode=read_only")
 if (Get-OdbcDsn -Name $DsnName -DsnType User -Platform "64-bit" -ErrorAction SilentlyContinue) {
-    Set-OdbcDsn -Name $DsnName -DsnType User -Platform "64-bit" -SetPropertyValue $props
+    Set-OdbcDsn -Name $DsnName -DsnType User -Platform "64-bit" -SetPropertyValue @("Database=$Database")
     Write-Host "Updated User DSN $DsnName"
 } else {
-    Add-OdbcDsn -Name $DsnName -DriverName $DriverName -DsnType User -Platform "64-bit" -SetPropertyValue $props
+    Add-OdbcDsn -Name $DsnName -DriverName $DriverName -DsnType User -Platform "64-bit" -SetPropertyValue @("Database=$Database")
     Write-Host "Created User DSN $DsnName"
 }
+# The DuckDB driver's DSN setup only persists "database"; extra keys passed to
+# Add-/Set-OdbcDsn are dropped. Write access_mode straight into the DSN's
+# registry key (same as an odbc.ini entry), which the driver does honour.
+Set-ItemProperty -Path "HKCU:\Software\ODBC\ODBC.INI\$DsnName" -Name "access_mode" -Value "read_only"
 
 # ---------------------------------------------------------------- 4. test
 $conn = New-Object System.Data.Odbc.OdbcConnection("DSN=$DsnName")
 try {
     $conn.Open()
     $cmd = $conn.CreateCommand()
-    $cmd.CommandText = "SELECT version() AS v, (SELECT string_agg(schema_name, ', ' ORDER BY schema_name) FROM information_schema.schemata WHERE catalog_name = current_database()) AS schemas"
+    $cmd.CommandText = "SELECT version() AS v, current_setting('access_mode') AS mode, (SELECT string_agg(schema_name, ', ' ORDER BY schema_name) FROM information_schema.schemata WHERE catalog_name = current_database()) AS schemas"
     $r = $cmd.ExecuteReader()
     [void]$r.Read()
-    Write-Host ("OK  DuckDB {0} via ODBC | schemas: {1}" -f $r["v"], $r["schemas"]) -ForegroundColor Green
+    $mode = [string]$r["mode"]
+    Write-Host ("OK  DuckDB {0} via ODBC | access_mode: {1} | schemas: {2}" -f $r["v"], $mode, $r["schemas"]) -ForegroundColor Green
     $r.Close()
+    if ($mode -ne "read_only") {
+        throw "DSN is not read-only (access_mode=$mode): Power BI would take a write lock and block the ETL."
+    }
 } catch {
     Write-Host "Connection test failed: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "If the message mentions a lock / 'being used by another process': a container is writing the file. Wait for the Mage/dbt run to finish, then retry."
