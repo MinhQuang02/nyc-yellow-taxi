@@ -1,0 +1,41 @@
+name: dbt_taxi
+version: "1.0.0"
+profile: dbt_taxi
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: target
+clean-targets: [target, dbt_packages]
+
+# Year range of the Yellow Taxi data in scope (keep in sync with config.toml
+# [sources.yellow_trips]). Override per run: --vars '{start_year: 2025, end_year: 2025}'
+vars:
+  start_year: 2024
+  end_year: 2025
+
+# Schemas follow the design doc (3 tiers + quarantine + etl metadata):
+#   staging    -> stg_yellow_trips_clean, ...       (models/staging)
+#   quarantine -> reject_yellow_trips               (set +schema: quarantine on that model)
+#   dds        -> dim_*, fact_trip                  (models/dds)
+#   etl        -> source_config, watermark, ...     (seeds / Mage)
+# Names are used as-is (see macros/generate_schema_name.sql), not prefixed with "main_".
+models:
+  dbt_taxi:
+    +materialized: table
+    staging:
+      +schema: staging
+    dds:
+      +schema: dds
+
+seeds:
+  dbt_taxi:
+    +schema: etl
+
+data_tests:
+  dbt_taxi:
+    +severity: error

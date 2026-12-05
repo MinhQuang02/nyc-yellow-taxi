@@ -1,0 +1,37 @@
+# ---- Data & warehouse (large / generated) ----
+data/raw/yellow_tripdata/*.parquet
+data/raw/yellow_tripdata/*.part
+warehouse/*
+!warehouse/.gitkeep
+
+# ---- Local env ----
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# ---- dbt ----
+dbt_taxi/target/
+dbt_taxi/dbt_packages/
+dbt_taxi/logs/
+dbt_taxi/.user.yml
+logs/
+
+# ---- Mage ----
+# mountpoint created by docker compose for ./dbt_taxi (same files, don't track twice)
+mage_taxi/dbt/dbt_taxi/
+mage_data/
+.mage_data/
+
+# ---- Power BI ----
+# .pbix is committed deliberately (task 4.3); ignore only Power BI temp/cache files
+powerbi/*.pbix.bak
+powerbi/**/.pbi/cache.abf
+powerbi/**/localSettings.json
+
+# ---- OS / editors ----
+.DS_Store
+Thumbs.db
+.idea/
+*.swp

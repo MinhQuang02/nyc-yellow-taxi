@@ -1,0 +1,64 @@
+blocks:
+- all_upstream_blocks_executed: true
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - dbt_debug
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: check_duckdb_connection
+  retry_config: null
+  status: updated
+  timeout: null
+  type: data_loader
+  upstream_blocks: []
+  uuid: check_duckdb_connection
+- all_upstream_blocks_executed: false
+  color: null
+  configuration:
+    dbt:
+      command: debug
+    dbt_project_name: dbt/dbt_taxi
+    file_source:
+      path: dbts/dbt_debug.yaml
+      project_path: dbt/dbt_taxi
+  downstream_blocks: []
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: yaml
+  name: dbt_debug
+  retry_config: null
+  status: not_executed
+  timeout: null
+  type: dbt
+  upstream_blocks:
+  - check_duckdb_connection
+  uuid: dbt_debug
+cache_block_output_in_memory: false
+callbacks: []
+concurrency_config: {}
+conditionals: []
+created_at: '2026-12-05 07:44:49.396290+00:00'
+data_integration: null
+description: 'Kiem tra moi truong: Mage -> DuckDB (io_config) -> dbt debug. Khong
+  chua logic ETL.'
+executor_config: {}
+executor_count: 1
+executor_type: null
+extensions: {}
+name: env_smoke_test
+notification_config: {}
+remote_variables_dir: null
+retry_config: {}
+run_pipeline_in_one_process: false
+settings:
+  triggers: null
+spark_config: {}
+tags: []
+type: python
+uuid: env_smoke_test
+variables_dir: /home/mage_data/mage_taxi
+widgets: []

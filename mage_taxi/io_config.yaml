@@ -1,0 +1,8 @@
+version: 0.1.1
+# Mage IO profiles. Only DuckDB is used in this project.
+# The path comes from the DUCKDB_PATH env var set in docker-compose.yml
+# (default /home/src/warehouse/nyc_taxi.duckdb  <->  ./warehouse/nyc_taxi.duckdb on the host),
+# so Mage, dbt and Power BI always point at the SAME file.
+default:
+  DUCKDB_DATABASE: "{{ env_var('DUCKDB_PATH') }}"
+  DUCKDB_SCHEMA: staging

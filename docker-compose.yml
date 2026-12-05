@@ -1,0 +1,99 @@
+# =====================================================================
+# NYC Yellow Taxi DW – development environment
+#
+#   docker compose up -d                     -> Mage UI  http://localhost:6789
+#   docker compose run --rm dbt debug        -> dbt CLI (any dbt command)
+#   docker compose run --rm shell            -> bash with python, dbt, duckdb CLI
+#   docker compose --profile docs up dbt-docs -> dbt docs http://localhost:8080
+#
+# Every service uses the SAME image (docker/mage/Dockerfile) and mounts the
+# repo at /home/src, so Mage, dbt and scripts share one DuckDB file:
+#   container: /home/src/warehouse/nyc_taxi.duckdb
+#   host     : ./warehouse/nyc_taxi.duckdb   (Power BI reads this via ODBC)
+#
+# Versions/ports can be overridden in .env (copy .env.example).
+# =====================================================================
+name: nyc-taxi
+
+x-app: &app
+  image: nyc-taxi-mage:${MAGE_VERSION:-0.9.81}-duckdb${DUCKDB_VERSION:-1.5.6}
+  build:
+    context: .
+    dockerfile: docker/mage/Dockerfile
+    args:
+      MAGE_VERSION: ${MAGE_VERSION:-0.9.81}
+      PYTHON_VERSION: "3.11"
+      DUCKDB_VERSION: ${DUCKDB_VERSION:-1.5.6}
+  environment:
+    TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    # --- Mage
+    PROJECT_NAME: mage_taxi
+    USER_CODE_PATH: /home/src/mage_taxi
+    MAGE_DATA_DIR: /home/mage_data
+    # --- Shared warehouse (one DuckDB file for Mage, dbt, scripts, Power BI)
+    DUCKDB_PATH: /home/src/warehouse/${DUCKDB_FILE:-nyc_taxi.duckdb}
+    DUCKDB_VERSION: ${DUCKDB_VERSION:-1.5.6}
+    DUCKDB_MEMORY_LIMIT: ${DUCKDB_MEMORY_LIMIT:-6GB}
+    # --- dbt
+    DBT_PROJECT_DIR: /home/src/dbt_taxi
+    DBT_PROFILES_DIR: /home/src/dbt_taxi
+    DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    # --- Project config (sources, year range, paths)
+    NYC_TAXI_CONFIG: /home/src/config.toml
+  volumes:
+    - .:/home/src
+    # Mage only discovers dbt projects under <mage project>/dbt/, so the
+    # top-level dbt_taxi/ folder is mounted there as well (same files).
+    - ./dbt_taxi:/home/src/mage_taxi/dbt/dbt_taxi
+    # Mage run history / block outputs: per machine, not in git.
+    - mage_data:/home/mage_data
+
+services:
+  mage:
+    <<: *app
+    container_name: nyc-taxi-mage
+    # Image default command (/app/run_app.sh) starts Mage for USER_CODE_PATH.
+    ports:
+      - "${MAGE_PORT:-6789}:6789"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:6789/api/status > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # dbt CLI with the exact same versions Mage uses.
+  #   docker compose run --rm dbt debug
+  #   docker compose run --rm dbt build --select staging
+  dbt:
+    <<: *app
+    profiles: ["tools"]
+    working_dir: /home/src/dbt_taxi
+    entrypoint: ["dbt"]
+    command: ["--help"]
+
+  # Interactive shell: python, dbt, duckdb CLI, scripts/.
+  #   docker compose run --rm shell
+  #   docker compose run --rm shell -c "duckdb -readonly /home/src/warehouse/nyc_taxi.duckdb"
+  shell:
+    <<: *app
+    profiles: ["tools"]
+    working_dir: /home/src
+    entrypoint: ["bash"]
+    stdin_open: true
+    tty: true
+
+  # dbt docs site (lineage, column docs, tests).
+  #   docker compose --profile docs up dbt-docs
+  dbt-docs:
+    <<: *app
+    profiles: ["docs"]
+    working_dir: /home/src/dbt_taxi
+    entrypoint: ["bash", "-c"]
+    command: ["dbt docs generate && dbt docs serve --host 0.0.0.0 --port 8080 --no-browser"]
+    ports:
+      - "${DBT_DOCS_PORT:-8080}:8080"
+
+volumes:
+  mage_data:

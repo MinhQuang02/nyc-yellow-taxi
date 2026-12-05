@@ -1,0 +1,45 @@
+# =====================================================================
+# Project configuration shared by Mage pipelines, scripts and dbt.
+# Paths are relative to the repo root (= /home/src inside containers).
+# Source of truth for etl.source_config (design doc, Bảng 37).
+# =====================================================================
+
+[project]
+name = "nyc_yellow_taxi_dw"
+
+[warehouse]
+# DuckDB file shared by Mage, dbt and Power BI (ODBC, read-only).
+# Inside containers the absolute path is given by env DUCKDB_PATH.
+path = "warehouse/nyc_taxi.duckdb"
+schemas = ["staging", "quarantine", "dds", "etl"]
+
+[sources.yellow_trips]
+source_type = "parquet"
+path_pattern = "data/raw/yellow_tripdata/yellow_tripdata_*.parquet"
+file_template = "yellow_tripdata_{year:04d}-{month:02d}.parquet"
+download_url = "https://d37ci6vzurychx.cloudfront.net/trip-data/{file}"
+incremental_key = "source_month"
+start_year = 2024
+end_year = 2025
+enabled = true
+
+[sources.taxi_zone_lookup]
+source_type = "csv"
+path_pattern = "data/raw/taxi_zone_lookup.csv"
+download_url = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
+incremental_key = ""
+start_year = 2024
+end_year = 2025
+enabled = true
+
+[sources.taxi_zones_boundary]
+source_type = "shapefile"
+path_pattern = "data/raw/taxi_zones/taxi_zones.shp"
+download_url = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zones.zip"
+incremental_key = ""
+start_year = 2024
+end_year = 2025
+enabled = true
+# NAD83 / New York Long Island (ftUS) -> WGS84 for Power BI maps
+source_crs = "EPSG:2263"
+target_crs = "EPSG:4326"

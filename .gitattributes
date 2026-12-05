@@ -1,0 +1,19 @@
+# Code runs inside Linux containers: keep LF everywhere, even on Windows
+# checkouts (CRLF breaks bash scripts and can confuse dbt/Mage diffs).
+* text=auto eol=lf
+
+*.ps1     text eol=crlf
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+
+*.parquet binary
+*.duckdb  binary
+*.pbix    binary
+*.pbit    binary
+*.shp     binary
+*.shx     binary
+*.dbf     binary
+*.cpg     text eol=lf
+*.prj     text eol=lf
+*.png     binary
+*.zip     binary

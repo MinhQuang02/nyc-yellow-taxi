@@ -1,0 +1,32 @@
+# =====================================================================
+# Python packages layered on top of mageai/mageai:0.9.81-python3.11.
+#
+# Rule: only pin what we change or add. Everything else (pandas 2.3.3,
+# pyarrow 25.0.1, numpy 1.26.4, ...) stays exactly as Mage ships it so
+# Mage keeps working. `pip check` runs at build time to catch conflicts.
+#
+# Changing a version here => rebuild: docker compose build
+# =====================================================================
+
+# --- DuckDB: upgraded from Mage's 1.4.3 to the course-pinned 1.5.x line.
+# MUST match the Windows ODBC driver used by Power BI (v1.5.6.0) and the
+# DuckDB CLI baked into the image (DUCKDB_VERSION build arg).
+duckdb==1.5.6
+
+# --- dbt: kept at the exact versions Mage 0.9.81 integrates with
+# (mage-ai[dbt] pins these). Upgrading dbt-core can break Mage dbt blocks.
+dbt-core==1.10.20
+dbt-duckdb==1.10.1
+
+# --- Guard rails: Mage 0.9.81 requires pandas<3 and pyarrow<26.
+pandas==2.3.3
+pyarrow==25.0.1
+
+# --- Shapefile -> WGS84 centroids for dim_zone (task 3.2).
+# geopandas 1.2.x needs numpy>=2 which would break Mage (numpy 1.26.4),
+# so stay on the 1.1 line.
+geopandas==1.1.4
+pyogrio==0.12.1
+pyproj==3.7.2
+
+# config.toml is read with Python's stdlib `tomllib` (3.11+): nothing to add.

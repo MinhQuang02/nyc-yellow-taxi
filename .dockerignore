@@ -1,0 +1,4 @@
+# Build context = repo root, but the image only needs docker/mage/*.
+# Exclude everything else so `docker compose build` never uploads GBs of data.
+*
+!docker/mage/

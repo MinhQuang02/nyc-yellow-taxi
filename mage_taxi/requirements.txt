@@ -1,0 +1,4 @@
+# DO NOT add packages here.
+# Mage pip-installs this file on every container start, which could silently
+# override the pinned versions. Add/upgrade packages in
+# docker/mage/requirements.txt instead, then run: docker compose build

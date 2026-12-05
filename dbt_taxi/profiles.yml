@@ -1,0 +1,21 @@
+# dbt connection profile. Committed on purpose: there are no secrets, and
+# every member must hit the same DuckDB file with the same settings.
+# DUCKDB_PATH etc. are injected by docker-compose.yml.
+dbt_taxi:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', '/home/src/warehouse/nyc_taxi.duckdb') }}"
+      schema: main
+      # Literal int on purpose: Mage re-renders this file and would turn a
+      # templated value into the string '4', which dbt rejects.
+      threads: 4
+      # Pre-installed in the image (no internet needed at run time).
+      extensions:
+        - spatial
+      settings:
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '6GB') }}"
+        # Spill to the container's own disk (faster than the Windows bind mount).
+        temp_directory: /tmp/duckdb_spill
+        preserve_insertion_order: false
