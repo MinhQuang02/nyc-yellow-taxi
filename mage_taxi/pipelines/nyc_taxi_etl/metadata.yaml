@@ -1,0 +1,112 @@
+blocks:
+- all_upstream_blocks_executed: true
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - load_stg_taxi_zone_lookup
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: etl_start_run
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks: []
+  uuid: etl_start_run
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - check_taxi_zones_shapefile
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: load_stg_taxi_zone_lookup
+  retry_config: null
+  status: updated
+  timeout: null
+  type: data_loader
+  upstream_blocks:
+  - etl_start_run
+  uuid: load_stg_taxi_zone_lookup
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - load_stg_yellow_trips
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: check_taxi_zones_shapefile
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - load_stg_taxi_zone_lookup
+  uuid: check_taxi_zones_shapefile
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks:
+  - etl_run_summary
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: load_stg_yellow_trips
+  retry_config: null
+  status: updated
+  timeout: null
+  type: data_loader
+  upstream_blocks:
+  - check_taxi_zones_shapefile
+  uuid: load_stg_yellow_trips
+- all_upstream_blocks_executed: false
+  color: null
+  configuration: {}
+  downstream_blocks: []
+  executor_config: null
+  executor_type: local_python
+  has_callback: false
+  language: python
+  name: etl_run_summary
+  retry_config: null
+  status: updated
+  timeout: null
+  type: custom
+  upstream_blocks:
+  - load_stg_yellow_trips
+  uuid: etl_run_summary
+cache_block_output_in_memory: false
+callbacks: []
+concurrency_config: {}
+conditionals: []
+created_at: '2026-12-05 08:04:46.302738+00:00'
+data_integration: null
+description: 'ETL NYC Yellow Taxi: Source -> Staging (1.2–1.4). Cac buoc dbt/test/watermark
+  (1.5) se noi tiep sau etl_run_summary.'
+executor_config: {}
+executor_count: 1
+executor_type: null
+extensions: {}
+name: nyc_taxi_etl
+notification_config: {}
+remote_variables_dir: null
+retry_config: {}
+run_pipeline_in_one_process: false
+settings:
+  triggers: null
+spark_config: {}
+tags: []
+type: python
+uuid: nyc_taxi_etl
+variables_dir: /home/mage_data/mage_taxi
+widgets: []
+variables:
+  full_reload: false
+  reload_months: ''

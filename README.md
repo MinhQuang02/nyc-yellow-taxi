@@ -42,11 +42,55 @@ docker compose run --rm shell -c "python scripts/check_env.py"
 docker compose run --rm shell -c "python scripts/download_tlc_data.py"
 
 docker compose up -d                 # Mage UI: http://localhost:6789
+
+# Nạp Source -> Staging (24 tháng, ~1 phút)
+docker compose exec mage mage run mage_taxi nyc_taxi_etl
 ```
 
 Kết quả mong đợi của `check_env.py`: `11/11 checks passed`. Script kiểm tra phiên bản, file nguồn (265 zone, 263 polygon), quyền đọc/ghi DuckDB, extension spatial, geopandas, Mage `io_config` → DuckDB, `dbt debug` và `dbt parse`.
 
-Trong Mage có sẵn pipeline **`env_smoke_test`** (Mage → DuckDB → `dbt debug`) để thử nhanh trên UI. Pipeline này không chứa logic ETL và có thể xóa khi đã có pipeline thật.
+**Đăng nhập Mage:** `admin@admin.com` / `admin`. Đây là tài khoản mặc định của Mage 0.9.81, mỗi máy có một tài khoản riêng lưu trong volume `mage_data`. Cổng 6789 và 8080 chỉ mở trên `127.0.0.1`, nên máy khác trong mạng LAN không vào được.
+
+Trong Mage có sẵn pipeline **`env_smoke_test`** (Mage → DuckDB → `dbt debug`) để thử nhanh trên UI. Pipeline này không chứa logic ETL.
+
+## 2b. Pipeline nạp dữ liệu `nyc_taxi_etl` (Người 1 – task 1.2, 1.3, 1.4)
+
+Các block chạy nối tiếp, vì DuckDB chỉ cho một tiến trình ghi:
+
+| Block | Việc | Ghi vào |
+|---|---|---|
+| `etl_start_run` | Tạo schema và bảng `etl.*`. Đồng bộ `config.toml` sang `etl.source_config`. Đọc `etl.watermark` rồi lập danh sách tháng cần nạp. Sinh `run_id` | `etl.source_config`, `etl.watermark` |
+| `load_stg_taxi_zone_lookup` | Nạp lại toàn bộ CSV, **chỉ khi nội dung thay đổi**. Nếu không đổi thì ghi `skipped` | `staging.stg_taxi_zone_lookup` |
+| `check_taxi_zones_shapefile` | Kiểm tra đủ file .shp/.shx/.dbf/.prj, CRS NAD83 Long Island, 263 polygon, và mọi LocationID có trong lookup. Shapefile vẫn để ở `data/raw/` để dbt đọc bằng `ST_Read` | log |
+| `load_stg_yellow_trips` | Mỗi tháng là **một giao dịch** gồm `DELETE source_month` và `INSERT` từ parquet, có thêm `source_file`, `source_month`, `load_run_id`, `load_timestamp`, `batch_id`. Sau đó đối soát số dòng file với số dòng đã nạp; lệch thì ROLLBACK. Tháng đã có trong staging từ cùng file sẽ được `skipped` | `staging.stg_yellow_trips` |
+| `etl_run_summary` | Bảng đối soát của lần chạy: số dòng file, số dòng đã nạp và số dòng trong staging, theo từng tháng | — |
+
+Staging **giữ nguyên giá trị nguồn**. Chỉ có hai thay đổi: đổi tên `Airport_fee` thành `airport_fee`, và thêm cột `cbd_congestion_fee` = NULL cho các file 2024 (R01). Việc làm sạch thuộc về dbt (Người 2). Model dbt đọc dữ liệu bằng `{{ source('staging', 'stg_yellow_trips') }}`, được khai báo trong [dbt_taxi/models/staging/_sources.yml](dbt_taxi/models/staging/_sources.yml).
+
+**Chọn tháng cần nạp:** lấy các tháng trong khoảng năm của `config.toml` mà lớn hơn `etl.watermark.last_loaded_month`. Watermark chỉ được cập nhật sau khi dbt test đạt (task 1.5). Có thể ép nạp lại bằng biến runtime:
+
+```bash
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --runtime-vars '{"reload_months": "2024-02,2025-07"}'
+docker compose exec mage mage run mage_taxi nyc_taxi_etl --runtime-vars '{"full_reload": true}'
+```
+
+Trên UI: mở pipeline → **Run @once** → nhập biến `reload_months` / `full_reload`.
+
+**Truy vết một lần chạy** (`etl.etl_run_log`, mỗi dòng ứng với một `run_id` × `step_name` × `source_month`):
+
+```sql
+-- Các lần chạy và bước bị lỗi
+SELECT run_id, step_name, source_month, status, rows_read, rows_loaded, error_message
+FROM etl.etl_run_log WHERE status = 'failed' ORDER BY started_at DESC;
+
+-- Đối soát số dòng theo file
+SELECT source_month, source_file, count(*) AS rows_in_staging
+FROM staging.stg_yellow_trips GROUP BY ALL ORDER BY 1;
+```
+
+`step_name` gồm `load_staging` (theo tháng), `load_zone_lookup` và `check_zone_shapefile`. Task 1.5 sẽ thêm `dbt_clean`, `dbt_dds`, `dbt_test` và `export`. `status` có ba giá trị: `success`, `failed`, `skipped`.
+
+Kết quả đã kiểm chứng: 24 tháng với **89.892.322 dòng**, khớp báo cáo profiling. Zone lookup có 265 dòng, shapefile có 263 polygon. Chạy lại thì 25/26 bước là `skipped`. Ép nạp lại một tháng cho ra đúng số dòng cũ.
 
 ## 3. Cấu trúc thư mục
 
@@ -60,9 +104,11 @@ Trong Mage có sẵn pipeline **`env_smoke_test`** (Mage → DuckDB → `dbt deb
 │   ├── taxi_zone_lookup.csv   #   265 zone
 │   └── taxi_zones/            #   shapefile 263 polygon (EPSG:2263)
 ├── mage_taxi/                 # Project Mage: pipelines, data_loaders, transformers, custom…
+│   ├── pipelines/nyc_taxi_etl #   pipeline Source -> Staging (+ dbt/test/watermark ở 1.5)
+│   ├── utils/etl/             #   code dùng chung: settings, metadata (etl.*), staging loaders
 │   └── io_config.yaml         #   profile DuckDB (đọc DUCKDB_PATH)
 ├── dbt_taxi/                  # Project dbt (cũng được mount vào mage_taxi/dbt/dbt_taxi)
-│   ├── models/staging/        #   stg_yellow_trips_clean, reject_yellow_trips (+schema: quarantine)
+│   ├── models/staging/        #   _sources.yml (staging + etl), stg_yellow_trips_clean, reject_yellow_trips
 │   ├── models/dds/            #   dim_*, fact_trip
 │   ├── tests/                 #   singular tests T01, T02, T03, T09, T10, T12
 │   ├── seeds/                 #   danh mục tĩnh → schema etl
@@ -103,7 +149,7 @@ DuckDB chỉ cho phép **một tiến trình ghi** vào file tại một thời 
 - `Permission denied` khi Mage/dbt ghi nghĩa là **Power BI đang mở file**. Cần đóng Power BI Desktop hoặc chờ Refresh xong.
 
 Cách làm:
-1. Trong code Python của Mage, luôn mở DuckDB bằng `with DuckDB.with_config(...) as loader:` hoặc `with duckdb.connect(...) as con:` để nhả khóa ngay sau khi dùng.
+1. Trong code Python của Mage, luôn mở DuckDB bằng `with connect() as con:` (từ `mage_taxi.utils.etl.settings`, cùng thiết lập bộ nhớ với dbt) hoặc `with DuckDB.with_config(...) as loader:` để nhả khóa ngay sau khi dùng. Các block ghi DuckDB trong cùng một pipeline phải nối tiếp nhau, không chạy song song.
 2. Không chạy `dbt run` từ CLI trong lúc một pipeline Mage đang ghi.
 3. Chỉ Refresh Power BI **sau khi** ETL và dbt test đã xong. Power BI chỉ mở file ở chế độ `read_only`.
 

@@ -1,0 +1,86 @@
+# Tables loaded by the Mage pipeline nyc_taxi_etl (Người 1, tasks 1.2–1.4).
+# dbt models read them with {{ source('staging', 'stg_yellow_trips') }} etc.
+# Column tests on these sources are added in task 1.5 / 2.5.
+version: 2
+
+sources:
+  - name: staging
+    schema: staging
+    description: Raw copies of the sources loaded by Mage. Values are kept as in the source files.
+    tables:
+      - name: stg_yellow_trips
+        description: >
+          One row per record of a Yellow Taxi parquet file (Bảng 33). Loaded per month:
+          each source_month is replaced in one transaction. Only the column names are
+          aligned (Airport_fee -> airport_fee) and cbd_congestion_fee is NULL for files
+          without that column (2024). Cleaning happens in stg_yellow_trips_clean.
+        columns:
+          - name: VendorID
+            description: TPEP provider (1 CMT, 2 Curb, 6 Myle, 7 Helix).
+          - name: tpep_pickup_datetime
+            description: Meter engaged (local time, no time zone).
+          - name: tpep_dropoff_datetime
+            description: Meter disengaged (local time, no time zone).
+          - name: passenger_count
+            description: Driver-entered passenger count. NULL for Flex Fare trips.
+          - name: trip_distance
+            description: Trip distance in miles.
+          - name: RatecodeID
+            description: Final rate code (1–6, 99 = unknown). NULL for Flex Fare trips.
+          - name: store_and_fwd_flag
+            description: Y/N store-and-forward flag. NULL for Flex Fare trips.
+          - name: PULocationID
+            description: Pickup taxi zone (taxi_zone_lookup.LocationID).
+          - name: DOLocationID
+            description: Drop-off taxi zone (taxi_zone_lookup.LocationID).
+          - name: payment_type
+            description: 0 Flex Fare, 1 Credit card, 2 Cash, 3 No charge, 4 Dispute, 5 Unknown, 6 Voided.
+          - name: fare_amount
+          - name: extra
+            description: As recorded. VendorID 1 folds congestion/airport/CBD fees into extra (R12).
+          - name: mta_tax
+          - name: tip_amount
+          - name: tolls_amount
+          - name: improvement_surcharge
+          - name: total_amount
+          - name: congestion_surcharge
+          - name: airport_fee
+            description: Source column Airport_fee, renamed (R01).
+          - name: cbd_congestion_fee
+            description: Present from 2025 files; NULL for 2024 files (R01).
+          - name: source_file
+            description: Parquet file name the row came from.
+          - name: source_month
+            description: First day of the file's month (from the file name), used for per-file reconciliation.
+          - name: load_run_id
+            description: etl.etl_run_log.run_id of the run that loaded this month.
+          - name: load_timestamp
+            description: When the month was written to staging.
+          - name: batch_id
+            description: Position of the month in that run's plan (1..n).
+
+      - name: stg_taxi_zone_lookup
+        description: Taxi Zone Lookup CSV as-is (265 rows incl. 264 Unknown / 265 Outside of NYC), Bảng 36.
+        columns:
+          - name: LocationID
+          - name: Borough
+          - name: Zone
+          - name: service_zone
+          - name: load_run_id
+          - name: load_timestamp
+
+  - name: etl
+    schema: etl
+    description: Operational metadata written by the Mage pipeline (design doc §6).
+    tables:
+      - name: source_config
+        description: One row per source in config.toml (Bảng 37). Synced at the start of every run.
+      - name: watermark
+        description: >
+          Last month of the contiguous chain loaded, tested and exported (Bảng 38).
+          Advanced only after dbt tests pass (task 1.5).
+      - name: etl_run_log
+        description: >
+          One row per (run_id, step_name, source_month) (Bảng 39). step_name:
+          load_staging (per month), load_zone_lookup, check_zone_shapefile, and later
+          dbt_clean, dbt_dds, dbt_test, export. status: success | failed | skipped.

@@ -53,8 +53,10 @@ services:
     <<: *app
     container_name: nyc-taxi-mage
     # Image default command (/app/run_app.sh) starts Mage for USER_CODE_PATH.
+    # Mage login is on by default (admin@admin.com / admin): publish on
+    # localhost only so nobody on the LAN can reach the UI / run code.
     ports:
-      - "${MAGE_PORT:-6789}:6789"
+      - "127.0.0.1:${MAGE_PORT:-6789}:6789"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:6789/api/status > /dev/null || exit 1"]
@@ -93,7 +95,7 @@ services:
     entrypoint: ["bash", "-c"]
     command: ["dbt docs generate && dbt docs serve --host 0.0.0.0 --port 8080 --no-browser"]
     ports:
-      - "${DBT_DOCS_PORT:-8080}:8080"
+      - "127.0.0.1:${DBT_DOCS_PORT:-8080}:8080"
 
 volumes:
   mage_data:
