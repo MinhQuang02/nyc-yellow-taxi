@@ -75,3 +75,14 @@ select vendor_id,
 from {{ ref('stg_yellow_trips_clean') }}
 group by vendor_id
 order by vendor_id;
+
+-- 8. R13, recorded separately (Bảng 32): cash trips with a tip (profiling M5: 3 359) and CBD fee
+--    before it started on 2025-01-05 (profiling M6: 406, read from staging because R01 sets the
+--    fee to 0 in clean for pickups before 2025)
+select
+    (select count(*) from {{ ref('stg_yellow_trips_clean') }}
+      where payment_type_id = 2 and tip_amount > 0)                                     as cash_with_tip,
+    (select count(*) from {{ source('staging', 'stg_yellow_trips') }}
+      where cbd_congestion_fee > 0 and tpep_pickup_datetime < timestamp '2025-01-05')   as cbd_before_start_raw,
+    (select count(*) from {{ source('staging', 'stg_yellow_trips') }}
+      where cbd_congestion_fee > 0 and tpep_pickup_datetime < timestamp '2025-01-01')   as of_which_before_2025_set_to_0;

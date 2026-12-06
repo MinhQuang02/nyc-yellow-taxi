@@ -172,6 +172,7 @@ Bước `dbt_clean` của pipeline chạy `dbt seed` rồi `dbt run --exclude dd
   - `trip_id` unique + not_null;
   - not_null cho 7 cờ, `source_month`, `load_run_id` của cả hai bảng;
   - `reject_rule` not_null + accepted_values `R02`/`R15`;
+  - not_null cho `reject_reason`, `rejected_at` và metadata lô nạp `source_file`, `load_timestamp`, `batch_id` của bảng reject, để mỗi dòng bị loại truy được lý do và lô nạp;
   - `rule_code` unique + not_null.
 - [T01](dbt_taxi/tests/t01_raw_equals_clean_plus_reject.sql): theo từng `source_month`, raw = clean + reject, và mã loại hợp lệ.
 - [T10](dbt_taxi/tests/t10_total_equals_components.sql): với dòng không Flex Fare và không cờ R13, total khớp tổng thành phần (có `extra_net`) trong 0,01 USD.
@@ -190,10 +191,11 @@ docker compose run --rm shell -c "cd dbt_taxi && dbt compile --select nguoi2_doi
 | R04 – thời lượng không hợp lệ | 596.733 | 559.814 (T3) + 36.939 (T4) − 20 dòng đã vào quarantine ✓ |
 | R05 – quãng đường 0 | 2.179.260 | 2.179.263 (D1) − 3 dòng đã vào quarantine ✓ |
 | R06/R11 – ngoại lệ | 28.615 | |
-| R07 – cặp đảo/huỷ | 1.400.592 cặp (2.801.184 dòng) | 1.400.593 dòng âm có cặp. Có 1 khoá nhiều ứng viên, ghép một–một nên ít hơn 1 cặp |
+| R07 – cặp đảo/huỷ | 1.400.592 cặp (2.801.184 dòng) | 1.400.593 dòng âm có cặp trên dữ liệu thô; cặp còn lại (đón 31/12/2002) đã vào quarantine theo R02 ✓. Chỉ 1 khoá có nhiều ứng viên (2 dòng âm, 2 dòng dương), vẫn ghép đủ 2 cặp |
 | R08 – hoàn tiền | 182.472 | = 1.583.064 dòng âm − 1.400.592 |
 | R09 – Flex Fare | 15.703.126 | 15.703.126 ✓ |
 | R13 – lệch thành phần tiền | 384.738 (VendorID 7: 247.662, tức 46% chuyến của hãng) | 384.892. 154 chuyến VendorID 7 lệch đúng 0,01 USD: profiling dùng số thực nên tính chúng là lệch, còn DECIMAL coi 0,01 là trong sai số |
+| R13 – ghi nhận riêng: tiền mặt có tip / phí CBD trước 05/01/2025 | 3.359 / 406 | 3.359 / 406 ✓. 5 trong 406 chuyến đón trước 2025 nên CBD được đưa về 0 (R01); 401 chuyến từ 01–04/01/2025 giữ nguyên |
 | R17 – total = 0 theo payment_type 0/1/2/3/4/5 | 1.231 / 1.185 / 1.705 / 2.966 / 4.771 / 5 (tổng 11.863) | 11.863 ✓ |
 | Kiểm tra lại `duration_min`, `speed_mph`, `extra_net`, CBD trước 2025 | 0 sai lệch | |
 

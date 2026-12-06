@@ -107,9 +107,18 @@ models:
                 values: [R02, R15]
       - name: reject_reason
         description: Why the row was rejected.
+        data_tests: [not_null]
       - name: rejected_at
         description: When the model was built.
+        data_tests: [not_null]
+      # load batch metadata: every rejected row must trace back to its file and run (task 2.2)
+      - name: source_file
+        data_tests: [not_null]
       - name: source_month
         data_tests: [not_null]
       - name: load_run_id
+        data_tests: [not_null]
+      - name: load_timestamp
+        data_tests: [not_null]
+      - name: batch_id
         data_tests: [not_null]
