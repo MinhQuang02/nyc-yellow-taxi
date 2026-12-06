@@ -1,0 +1,124 @@
+# Clean and quarantine models (Người 2, tasks 2.1–2.5).
+# Column tests run in test pass 1 (dbt test --exclude t12_etl_log_complete),
+# together with the singular tests T01 and T10 in tests/.
+version: 2
+
+models:
+  - name: int_yellow_trips_routed
+    description: >
+      Ephemeral (no table). Adds trip_id to every staging row and routes it to one
+      branch: R02 (pickup year out of range), R15 (exact duplicate of an earlier
+      row) or clean. R02 is checked first, so a rejected row has one rule code.
+
+  - name: stg_yellow_trips_clean
+    description: >
+      Staging rows kept after R02 and R15, renamed and typed (R01), with derived
+      measures and quality flags (Bảng 34). Rebuilt from the whole of staging each
+      run so reversal pairs are matched across months. Input of dds.fact_trip.
+    columns:
+      - name: trip_id
+        description: 64-bit hash of the 20 source columns (metadata excluded). One row per trip_id after R15.
+        data_tests: [unique, not_null]
+      - name: vendor_id
+        description: VendorID.
+      - name: pickup_datetime
+        description: tpep_pickup_datetime (local time).
+      - name: dropoff_datetime
+        description: tpep_dropoff_datetime (local time).
+      - name: pickup_date
+        description: Actual pickup date (R03, not the file month).
+      - name: pickup_hour
+        description: Pickup hour 0–23.
+      - name: dropoff_date
+        description: Actual drop-off date.
+      - name: dropoff_hour
+        description: Drop-off hour 0–23.
+      - name: passenger_count
+        description: As in the source; NULL kept (R09, Flex Fare). Grouping (0/NULL -> Unknown, > 6 -> 5+) is done in dim_passenger_group.
+      - name: trip_distance
+        description: Miles.
+      - name: rate_code_id
+        description: RatecodeID; 99 and NULL -> -1 (Unknown) (R09, R10).
+      - name: store_and_fwd_flag
+        description: Y/N; NULL -> 'U' (R09).
+      - name: pu_location_id
+        description: PULocationID.
+      - name: do_location_id
+        description: DOLocationID.
+      - name: payment_type_id
+        description: payment_type (0 Flex Fare … 6 Voided trip).
+      - name: fare_amount
+        description: As in the source. For Flex Fare it is an adjustment, revenue uses total_amount.
+      - name: extra
+        description: Extra as recorded.
+      - name: extra_net
+        description: VendorID 1 - extra minus congestion, airport and CBD fees it folds in (missing fee = 0); other vendors - extra (R12).
+      - name: congestion_surcharge
+        description: NULL kept (R09); turned into 0 in fact_trip.
+      - name: airport_fee
+        description: Source column Airport_fee; NULL kept (R09); turned into 0 in fact_trip.
+      - name: cbd_congestion_fee
+        description: 0 for pickups before 2025 (R01).
+      - name: total_amount
+        description: Basis of revenue.
+      - name: duration_min
+        description: Drop-off minus pickup in minutes; NULL when is_valid_duration is false (R04).
+      - name: speed_mph
+        description: trip_distance / (duration_min / 60); NULL for an invalid duration or zero distance (R04, R05).
+      - name: is_valid_duration
+        description: 0 < duration <= 6 hours (R04). Always TRUE while R04 is inactive.
+        data_tests: [not_null]
+      - name: is_zero_distance
+        description: trip_distance = 0 (R05).
+        data_tests: [not_null]
+      - name: is_outlier
+        description: "More than 100 miles, 80 mph or 1000 USD total (R06); or passenger_count > 6 (R11)."
+        data_tests: [not_null]
+      - name: is_reversal
+        description: Both rows of a reversal pair matched one-to-one (R07).
+        data_tests: [not_null]
+      - name: is_refund
+        description: total_amount < 0 and not matched by R07 (R08).
+        data_tests: [not_null]
+      - name: is_amount_mismatch
+        description: total_amount differs from the normalised components (with extra_net) by more than 0.01 USD; payment types other than 0 (R13).
+        data_tests: [not_null]
+      - name: is_flex_fare
+        description: payment_type_id = 0 (R09).
+        data_tests: [not_null]
+      - name: source_month
+        description: Month of the source file, for per-file reconciliation (T01).
+        data_tests: [not_null]
+      - name: load_run_id
+        description: Run that loaded the row into staging.
+        data_tests: [not_null]
+
+  - name: reject_yellow_trips
+    description: >
+      quarantine.reject_yellow_trips (Bảng 35): rows rejected by R02 or R15 with
+      every staging column as loaded, plus rule, reason and rejection time.
+    columns:
+      - name: reject_rule
+        description: R02 or R15 (Bảng 32).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [R02, R15]
+      - name: reject_reason
+        description: Why the row was rejected.
+        data_tests: [not_null]
+      - name: rejected_at
+        description: When the model was built.
+        data_tests: [not_null]
+      # load batch metadata: every rejected row must trace back to its file and run (task 2.2)
+      - name: source_file
+        data_tests: [not_null]
+      - name: source_month
+        data_tests: [not_null]
+      - name: load_run_id
+        data_tests: [not_null]
+      - name: load_timestamp
+        data_tests: [not_null]
+      - name: batch_id
+        data_tests: [not_null]

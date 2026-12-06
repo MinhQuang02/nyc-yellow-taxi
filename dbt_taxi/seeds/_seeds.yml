@@ -1,0 +1,43 @@
+# Seeds land in schema etl (dbt_project.yml: seeds +schema: etl).
+# Built by the Mage step dbt_clean (`dbt seed` runs before `dbt run`).
+version: 2
+
+seeds:
+  - name: data_quality_rule
+    description: >
+      Row-level data-quality rules the ETL runs (task 2.4, design doc Bảng 39):
+      R02, R03, R04, R05, R06, R17. Models read this table at run time through
+      the macro dq_rule_flags(): a rule with status 'A' is applied, 'I' (or a
+      missing row) switches it off. R02 off = no row is rejected for its year;
+      R04/R05/R06 off = the flag is not set. R03 and R17 keep every row (MONITOR)
+      and are only counted in analyses/nguoi2_doi_soat.sql. The full list
+      R01–R17 is documented in the report (Bảng 32).
+    config:
+      column_types:
+        rule_code: varchar
+        rule_name: varchar
+        rule_type: varchar
+        rule_category: varchar
+        risk_level: smallint
+        status: varchar
+        action: varchar
+        applies_to: varchar
+    columns:
+      - name: rule_code
+        description: Rule code, e.g. R02.
+        data_tests: [unique, not_null]
+      - name: rule_name
+        description: Short name of the rule.
+      - name: rule_type
+        description: E = Error, W = Warning.
+      - name: rule_category
+        description: I = input check, C = reference check, D = in-warehouse check.
+      - name: risk_level
+        description: 1 = low, 2 = medium, 3 = high.
+      - name: status
+        description: A = active (applied), I = inactive (switched off).
+        data_tests: [not_null]
+      - name: action
+        description: REJECT (row goes to quarantine), FLAG (row kept with a flag) or MONITOR (row kept, counted only).
+      - name: applies_to
+        description: Table and column(s) the rule checks.
