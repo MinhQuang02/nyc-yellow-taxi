@@ -1,0 +1,160 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Calendar for pickup and drop-off, including January 1 after the configured end year and the Unknown member.
+    columns:
+      - name: date_key
+        description: YYYYMMDD for known dates, -1 for Unknown.
+        data_tests: [unique, not_null]
+      - name: full_date
+        description: Calendar date. NULL for Unknown.
+        data_tests: [unique]
+
+  - name: dim_time
+    description: Hour of day and reporting period, shared by pickup and drop-off.
+    columns:
+      - name: time_key
+        description: Local hour, 0 through 23.
+        data_tests: [unique, not_null]
+      - name: period_of_day
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Đêm khuya', 'Sáng sớm', 'Cao điểm sáng', 'Trưa', 'Cao điểm chiều', 'Tối']
+
+  - name: dim_zone
+    description: TLC pickup and drop-off zones with WGS84 centroids. Zones 264 and 265 are retained with NULL coordinates.
+    columns:
+      - name: zone_key
+        data_tests: [unique, not_null]
+      - name: location_id
+        description: TLC LocationID, with -1 reserved for codes outside the lookup.
+        data_tests: [unique, not_null]
+      - name: centroid_lat
+        description: WGS84 latitude in decimal degrees.
+      - name: centroid_lon
+        description: WGS84 longitude in decimal degrees.
+
+  - name: dim_vendor
+    description: TLC metering technology providers, including the Unknown member.
+    columns:
+      - name: vendor_key
+        data_tests: [unique, not_null]
+      - name: vendor_id
+        data_tests: [unique, not_null]
+
+  - name: dim_payment_type
+    description: TLC payment codes 0–6 and a fallback member for missing or unrecognized codes.
+    columns:
+      - name: payment_type_key
+        data_tests: [unique, not_null]
+      - name: payment_type_id
+        data_tests: [unique, not_null]
+
+  - name: dim_rate_code
+    description: TLC rate codes 1–6. The Unknown member also represents rate code 99 and missing codes.
+    columns:
+      - name: rate_code_key
+        data_tests: [unique, not_null]
+      - name: rate_code_id
+        data_tests: [unique, not_null]
+
+  - name: dim_passenger_group
+    description: Passenger counts grouped into Solo, 2–4 and 5+. Missing and zero counts map to Unknown.
+    columns:
+      - name: passenger_group_key
+        data_tests: [unique, not_null]
+      - name: group_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Unknown, Solo, '2–4', '5+']
+
+  - name: dim_distance_band
+    description: Trip distance bands in miles, with a separate band for zero. Positive bands include the lower bound and exclude the upper bound.
+    columns:
+      - name: distance_band_key
+        data_tests: [unique, not_null]
+
+  - name: fact_trip
+    description: >
+      Transaction fact at one row per clean trip (Bảng 18). Pickup and drop-off have separate date,
+      hour and zone keys. Revenue excludes reversal rows and includes refunds. Trip counts exclude both.
+    columns:
+      - name: trip_id
+        description: Trip key carried from staging.stg_yellow_trips_clean.
+        data_tests: [unique, not_null]
+      - name: pickup_date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_date')", field: date_key}
+      - name: dropoff_date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_date')", field: date_key}
+      - name: pickup_time_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_time')", field: time_key}
+      - name: dropoff_time_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_time')", field: time_key}
+      - name: pickup_zone_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_zone')", field: zone_key}
+      - name: dropoff_zone_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_zone')", field: zone_key}
+      - name: vendor_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_vendor')", field: vendor_key}
+      - name: payment_type_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_payment_type')", field: payment_type_key}
+      - name: rate_code_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_rate_code')", field: rate_code_key}
+      - name: passenger_group_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_passenger_group')", field: passenger_group_key}
+      - name: distance_band_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: "ref('dim_distance_band')", field: distance_band_key}
+      - name: passenger_count
+        description: Reported passenger count, with NULL retained.
+      - name: extra_net
+        description: Extra after removing the fees already included by VendorID 1.
+      - name: total_amount
+        description: Source total in USD, including signed amounts for reversals and refunds.
+      - name: is_valid_duration
+        data_tests: [not_null]
+      - name: is_zero_distance
+        data_tests: [not_null]
+      - name: is_outlier
+        data_tests: [not_null]
+      - name: is_reversal
+        data_tests: [not_null]
+      - name: is_refund
+        data_tests: [not_null]
+      - name: is_amount_mismatch
+        data_tests: [not_null]
