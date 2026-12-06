@@ -30,6 +30,8 @@ Toàn bộ phiên bản được ghim ở [docker/mage/requirements.txt](docker/
 
 Yêu cầu: Git, Docker Desktop (WSL2). Nên cấp ≥ 8 GB RAM cho WSL trong `%UserProfile%\.wslconfig`.
 
+**macOS (Apple Silicon, đã chạy thử trên M3):** dùng Docker Desktop for Mac. Image Mage có bản arm64 nên build và chạy như trên Windows. Vào *Settings → Resources* đặt Memory ≥ 8 GB, vì bước dbt làm sạch 90 triệu dòng dùng gần hết 6 GB của `DUCKDB_MEMORY_LIMIT`. Các lệnh bên dưới giữ nguyên.
+
 ```bash
 git clone <repo-url> nyc-yellow-taxi && cd nyc-yellow-taxi
 cp .env.example .env                 # tùy chọn: đổi cổng, RAM DuckDB
@@ -135,6 +137,67 @@ Kết quả đã kiểm chứng:
 - Ép nạp lại một tháng cho ra đúng số dòng cũ.
 - Có test lỗi: watermark giữ nguyên (NULL, sau đó 2025-12-01).
 - Test đạt: watermark chuyển NULL → 2025-12-01, và file mở được `read_only` từ process khác.
+
+## 2c. Làm sạch & Quarantine (Người 2 – task 2.1 → 2.5)
+
+Bước `dbt_clean` của pipeline chạy `dbt seed` rồi `dbt run --exclude dds`. Lệnh này dựng các bảng sau từ **toàn bộ** `staging.stg_yellow_trips`, để cặp đảo/huỷ và bản ghi trùng được xét cả giữa các tháng:
+
+| Thành phần | Vai trò |
+|---|---|
+| [`int_yellow_trips_routed`](dbt_taxi/models/staging/int_yellow_trips_routed.sql) (ephemeral) | Tạo `trip_id` (hash 64-bit của 20 cột nguồn, không gồm metadata). Gán mỗi dòng đúng một nhánh: **R02** → **R15** → `clean` |
+| [`staging.stg_yellow_trips_clean`](dbt_taxi/models/staging/stg_yellow_trips_clean.sql) | Bảng 34: tên snake_case, kiểu cố định, ngày/giờ đón trả, `duration_min`, `speed_mph`, `extra_net`, 7 cờ chất lượng. Đầu vào của `dds.fact_trip` (Người 3) |
+| [`quarantine.reject_yellow_trips`](dbt_taxi/models/staging/reject_yellow_trips.sql) | Bảng 35: dòng bị loại, giữ nguyên mọi cột staging và metadata lô nạp, thêm `reject_rule`, `reject_reason`, `rejected_at` |
+| [`etl.data_quality_rule`](dbt_taxi/seeds/data_quality_rule.csv) (seed) | Bảng 39: 6 quy tắc R02, R03, R04, R05, R06, R17. Model đọc `status` khi chạy: `A` thì áp dụng; `I` thì tắt (R02 không loại dòng, R04–R06 không gắn cờ) |
+
+**Công thức từng quy tắc** (Bảng 32):
+
+| Mã | Cách xử lý trong dbt |
+|---|---|
+| R01 | Đổi tên sang snake_case. Ép kiểu: các mã → SMALLINT, quãng đường → DECIMAL(9,2), tiền → DECIMAL(10,2). `cbd_congestion_fee` = 0 với chuyến đón trước 2025 |
+| R02 | `year(tpep_pickup_datetime)` ngoài `var('start_year')`–`var('end_year')` (hoặc NULL) → quarantine |
+| R15 | Trùng cả 20 cột nguồn với một dòng khác → giữ bản đầu theo `source_month, load_timestamp, source_file, batch_id`; bản thừa → quarantine. Chỉ so sánh đủ 20 cột trên những `trip_id` xuất hiện nhiều lần |
+| R03 | Giữ chuyến có ngày đón khác tháng của file. `pickup_date`/`pickup_hour` lấy từ thời điểm thực tế, `source_month` giữ để đối soát |
+| R04 | `is_valid_duration` = 0 < (dropoff − pickup) ≤ 6 giờ. Nếu sai thì `duration_min` và `speed_mph` = NULL |
+| R05 | `is_zero_distance` = `trip_distance = 0`. `speed_mph` chỉ tính khi quãng đường > 0 |
+| R06, R11 | `is_outlier` = > 100 dặm, > 80 mph hoặc total > 1000 USD; hoặc `passenger_count` > 6 |
+| R07 | Dòng total âm ghép **một–một** với dòng dương có cùng pickup, dropoff, `pu_location_id` và `|total|`. Dòng âm thứ k của một khoá ghép với dòng dương thứ k (thứ tự theo `trip_id`). Cả hai dòng của cặp có `is_reversal` |
+| R08 | `is_refund` = total < 0 và không được R07 ghép |
+| R09 | Flex Fare (`payment_type` 0) được giữ. `rate_code_id` 99/NULL → -1, `store_and_fwd_flag` NULL → `U`, phí congestion/airport NULL giữ NULL. Có cờ `is_flex_fare` |
+| R12 | `extra_net` = extra − congestion − airport − cbd (khoản thiếu tính là 0) với VendorID 1; = extra với hãng khác |
+| R13 | `is_amount_mismatch` = `payment_type` ≠ 0 và \|total − (fare + extra_net + mta + tip + tolls + improvement + congestion + airport + cbd)\| > 0,01 USD |
+| R17 | Giữ chuyến total = 0, chỉ thống kê theo `payment_type` |
+
+**Kiểm thử** (chạy trong lượt test 1):
+- Theo cột ([_staging__models.yml](dbt_taxi/models/staging/_staging__models.yml), [_seeds.yml](dbt_taxi/seeds/_seeds.yml)):
+  - `trip_id` unique + not_null;
+  - not_null cho 7 cờ, `source_month`, `load_run_id` của cả hai bảng;
+  - `reject_rule` not_null + accepted_values `R02`/`R15`;
+  - `rule_code` unique + not_null.
+- [T01](dbt_taxi/tests/t01_raw_equals_clean_plus_reject.sql): theo từng `source_month`, raw = clean + reject, và mã loại hợp lệ.
+- [T10](dbt_taxi/tests/t10_total_equals_components.sql): với dòng không Flex Fare và không cờ R13, total khớp tổng thành phần (có `extra_net`) trong 0,01 USD.
+
+**Kết quả đối soát (24 tháng, 06/12/2026)**: [analyses/nguoi2_doi_soat.sql](dbt_taxi/analyses/nguoi2_doi_soat.sql). Chạy lại bằng:
+
+```bash
+docker compose run --rm shell -c "cd dbt_taxi && dbt compile --select nguoi2_doi_soat -q && cd .. && duckdb -readonly warehouse/nyc_taxi.duckdb < dbt_taxi/target/compiled/dbt_taxi/analyses/nguoi2_doi_soat.sql"
+```
+
+| Chỉ tiêu | Kết quả | Đối chiếu profiling |
+|---|---|---|
+| Staging / clean | 89.892.322 / 89.892.258 | 89.892.322 dòng nguồn |
+| Quarantine R02 / R15 | **59 / 5** | 59 / 5 ✓ |
+| R03 – giữ chuyến khác tháng file | 575 | 634 lệch tháng − 59 R02 ✓ |
+| R04 – thời lượng không hợp lệ | 596.733 | 559.814 (T3) + 36.939 (T4) − 20 dòng đã vào quarantine ✓ |
+| R05 – quãng đường 0 | 2.179.260 | 2.179.263 (D1) − 3 dòng đã vào quarantine ✓ |
+| R06/R11 – ngoại lệ | 28.615 | |
+| R07 – cặp đảo/huỷ | 1.400.592 cặp (2.801.184 dòng) | 1.400.593 dòng âm có cặp. Có 1 khoá nhiều ứng viên, ghép một–một nên ít hơn 1 cặp |
+| R08 – hoàn tiền | 182.472 | = 1.583.064 dòng âm − 1.400.592 |
+| R09 – Flex Fare | 15.703.126 | 15.703.126 ✓ |
+| R13 – lệch thành phần tiền | 384.738 (VendorID 7: 247.662, tức 46% chuyến của hãng) | 384.892. 154 chuyến VendorID 7 lệch đúng 0,01 USD: profiling dùng số thực nên tính chúng là lệch, còn DECIMAL coi 0,01 là trong sai số |
+| R17 – total = 0 theo payment_type 0/1/2/3/4/5 | 1.231 / 1.185 / 1.705 / 2.966 / 4.771 / 5 (tổng 11.863) | 11.863 ✓ |
+| Kiểm tra lại `duration_min`, `speed_mph`, `extra_net`, CBD trước 2025 | 0 sai lệch | |
+
+Thời gian trên MacBook M3 (Docker 8 GB): `dbt seed` + `dbt run --exclude dds` + `dbt test` khoảng 10 phút.
 
 ## 3. Cấu trúc thư mục
 

@@ -1,0 +1,7 @@
+rule_code,rule_name,rule_type,rule_category,risk_level,status,action,applies_to
+R02,Ngày đón ngoài phạm vi năm,E,I,3,A,REJECT,staging.stg_yellow_trips.tpep_pickup_datetime
+R03,Ngày đón khác tháng của file,W,I,1,A,MONITOR,staging.stg_yellow_trips.tpep_pickup_datetime
+R04,Thời lượng ≤ 0 hoặc > 6 giờ,W,I,2,A,FLAG,staging.stg_yellow_trips.tpep_dropoff_datetime
+R05,Quãng đường bằng 0,W,I,1,A,FLAG,staging.stg_yellow_trips.trip_distance
+R06,"Ngoại lệ: > 100 dặm, > 80 mph hoặc tổng tiền > 1000 USD",W,I,2,A,FLAG,"staging.stg_yellow_trips.trip_distance, total_amount"
+R17,Tổng tiền bằng 0,W,I,1,A,MONITOR,staging.stg_yellow_trips.total_amount

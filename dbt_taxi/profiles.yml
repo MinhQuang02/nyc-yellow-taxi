@@ -14,8 +14,15 @@ dbt_taxi:
       # Pre-installed in the image (no internet needed at run time).
       extensions:
         - spatial
-      settings:
-        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '6GB') }}"
+      # Passed once to duckdb.connect(). temp_directory must live here, not in
+      # `settings`: dbt-duckdb re-runs every `settings` entry as SET on each new
+      # cursor (one per thread/model), and DuckDB refuses to SET temp_directory
+      # again once a query has spilled ("Cannot switch temporary directory after
+      # the current one has been used"), which failed dbt_clean on the 90M-row
+      # clean/quarantine models.
+      config_options:
         # Spill to the container's own disk (faster than the Windows bind mount).
         temp_directory: /tmp/duckdb_spill
+      settings:
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '6GB') }}"
         preserve_insertion_order: false
