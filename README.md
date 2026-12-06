@@ -30,8 +30,6 @@ Toàn bộ phiên bản được ghim ở [docker/mage/requirements.txt](docker/
 
 Yêu cầu: Git, Docker Desktop (WSL2). Nên cấp ≥ 8 GB RAM cho WSL trong `%UserProfile%\.wslconfig`.
 
-**macOS (Apple Silicon, đã chạy thử trên M3):** dùng Docker Desktop for Mac. Image Mage có bản arm64 nên build và chạy như trên Windows. Vào *Settings → Resources* đặt Memory ≥ 8 GB, vì bước dbt làm sạch 90 triệu dòng dùng gần hết 6 GB của `DUCKDB_MEMORY_LIMIT`. Các lệnh bên dưới giữ nguyên.
-
 ```bash
 git clone <repo-url> nyc-yellow-taxi && cd nyc-yellow-taxi
 cp .env.example .env                 # tùy chọn: đổi cổng, RAM DuckDB
@@ -199,7 +197,7 @@ docker compose run --rm shell -c "cd dbt_taxi && dbt compile --select nguoi2_doi
 | R17 – total = 0 theo payment_type 0/1/2/3/4/5 | 1.231 / 1.185 / 1.705 / 2.966 / 4.771 / 5 (tổng 11.863) | 11.863 ✓ |
 | Kiểm tra lại `duration_min`, `speed_mph`, `extra_net`, CBD trước 2025 | 0 sai lệch | |
 
-Thời gian trên MacBook M3 (Docker 8 GB): `dbt seed` + `dbt run --exclude dds` + `dbt test` khoảng 10 phút.
+Thời gian chạy với Docker được cấp 8 GB RAM: `dbt seed` + `dbt run --exclude dds` + `dbt test` khoảng 10 phút.
 
 ## 3. Cấu trúc thư mục
 
