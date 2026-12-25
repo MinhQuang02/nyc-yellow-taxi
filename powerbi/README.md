@@ -1,41 +1,41 @@
-# Power BI ↔ DuckDB (ODBC, Import)
+# Nhập dữ liệu DDS vào Power BI từ Parquet
 
-Power BI Desktop chạy trên Windows và đọc trực tiếp file `warehouse\nyc_taxi.duckdb` do Mage/dbt tạo trong Docker. Chế độ kết nối là ODBC, Import, `read_only`.
+Power BI Desktop dùng chế độ **Import** để đọc 9 tệp trong `warehouse/parquet/`. Mỗi tệp tương ứng với một bảng DDS. Nếu đã có đủ tệp của lần nạp cần phân tích, chuyển đến bước 2.
 
-## Yêu cầu
+## 1. Xuất dữ liệu sau khi chạy Mage
 
-- Power BI Desktop **64-bit** (bản Microsoft Store tự cập nhật).
-- DuckDB ODBC driver **v1.5.6.0 amd64**, cùng phiên bản DuckDB 1.5.6 với Docker image.
+Sau khi pipeline `nyc_taxi_etl` chạy thành công, mở terminal tại thư mục gốc dự án. Chạy hai lệnh sau để tạo thư mục đầu ra và mở DuckDB CLI trong Docker.
 
-## Cài đặt (một lần mỗi máy)
-
-Chạy từ thư mục gốc repo:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\windows\setup_duckdb_odbc.ps1
+```sh
+docker compose run --rm shell -c "mkdir -p warehouse/parquet"
+docker compose run --rm shell -c "duckdb -readonly warehouse/nyc_taxi.duckdb"
 ```
 
-Script thực hiện:
-1. Tải `duckdb_odbc-windows-amd64.zip` v1.5.6.0 vào `%LOCALAPPDATA%\duckdb_odbc\v1.5.6.0`. Không xóa thư mục này, vì driver được nạp từ đây.
-2. Chạy `odbc_install.exe`. Bước này cần đồng ý UAC (quyền admin) và đăng ký driver tên `DuckDB Driver`.
-3. Tạo User DSN 64-bit **`NYC_Taxi_DW`** với `Database=<repo>\warehouse\nyc_taxi.duckdb` và `access_mode=read_only`.
-4. Thử kết nối. Kết quả mong đợi: `OK DuckDB v1.5.6 via ODBC | access_mode: read_only | schemas: dds, etl, main, quarantine, staging`. Script báo lỗi nếu DSN không ở chế độ `read_only`.
+Trong DuckDB CLI, chạy toàn bộ các lệnh sau. Các tệp cùng tên sẽ được ghi đè.
 
-Driver DuckDB chỉ lưu khóa `database` khi tạo DSN, nên script ghi `access_mode=read_only` trực tiếp vào registry `HKCU\Software\ODBC\ODBC.INI\NYC_Taxi_DW`. Nếu tạo DSN bằng tay qua `odbcad32.exe`, hãy thêm giá trị chuỗi này bằng tay.
+```sql
+COPY dds.dim_date TO 'warehouse/parquet/dim_date.parquet' (FORMAT PARQUET);
+COPY dds.dim_time TO 'warehouse/parquet/dim_time.parquet' (FORMAT PARQUET);
+COPY dds.dim_zone TO 'warehouse/parquet/dim_zone.parquet' (FORMAT PARQUET);
+COPY dds.dim_vendor TO 'warehouse/parquet/dim_vendor.parquet' (FORMAT PARQUET);
+COPY dds.dim_payment_type TO 'warehouse/parquet/dim_payment_type.parquet' (FORMAT PARQUET);
+COPY dds.dim_rate_code TO 'warehouse/parquet/dim_rate_code.parquet' (FORMAT PARQUET);
+COPY dds.dim_passenger_group TO 'warehouse/parquet/dim_passenger_group.parquet' (FORMAT PARQUET);
+COPY dds.dim_distance_band TO 'warehouse/parquet/dim_distance_band.parquet' (FORMAT PARQUET);
+COPY dds.fact_trip TO 'warehouse/parquet/fact_trip.parquet' (FORMAT PARQUET);
+```
 
-Máy nào đã chạy script phiên bản cũ (trước commit sửa lỗi này) thì DSN đang ở chế độ đọc/ghi. Chạy lại `setup_duckdb_odbc.ps1 -SkipInstall` để sửa.
+Kiểm tra cả 9 lệnh đều thành công rồi nhập `.quit` để đóng DuckDB CLI. Thư mục `warehouse/parquet/` trên máy sẽ chứa 8 tệp dimension và 1 tệp fact.
 
-Nếu repo nằm ở đường dẫn khác trên máy bạn, chạy lại script hoặc thêm `-Database <đường dẫn>`. Nếu chỉ muốn tạo lại DSN mà không cài driver, thêm `-SkipInstall`.
+## 2. Nhập vào Power BI Desktop
 
-## Kết nối trong Power BI
+1. Chọn **Home → Get data → More → Parquet → Connect**.
+2. Chọn **Basic** và nhập đường dẫn tuyệt đối đến một tệp trên máy, ví dụ `D:\nyc-yellow-taxi\warehouse\parquet\dim_date.parquet`.
+3. Chọn **Transform Data**, đặt tên truy vấn theo tên bảng (ví dụ `dim_date`), rồi chọn **Close & Apply**.
+4. Lặp lại cho các bảng còn lại. Trong **Model view**, kiểm tra quan hệ giữa `fact_trip` và các bảng chiều.
 
-1. **Get Data → ODBC → Data source name (DSN): `NYC_Taxi_DW`**, rồi chọn Import.
-2. Chọn các bảng trong schema `dds` (`fact_trip`, `dim_*`). Không dùng `staging`/`quarantine` cho báo cáo.
-3. Lưu file `.pbix` vào thư mục `powerbi/`.
+Nếu dùng báo cáo `.pbix` đã có sẵn, mở **Transform Data** và kiểm tra bước **Source** của từng truy vấn. Khi chuyển sang máy khác, cập nhật đường dẫn đến thư mục Parquet trên máy đó rồi chọn **Close & Apply**.
 
-## Quy trình Refresh
+## 3. Làm mới báo cáo
 
-1. Chờ pipeline Mage chạy xong. Thứ tự là nạp → dbt build → dbt test → cập nhật watermark.
-2. Bấm **Refresh** trong Power BI.
-
-Trong lúc Power BI đang mở hoặc đang Refresh, ETL ghi vào file sẽ báo `Permission denied`. Ngược lại, khi ETL đang ghi thì Refresh sẽ báo lỗi khóa file. Đây là cơ chế bảo vệ của DuckDB, file không bị hỏng. Chỉ cần làm lần lượt từng bên.
+Sau mỗi lần nạp dữ liệu mới, chạy lại bước 1 rồi chọn **Home → Refresh** trong Power BI Desktop. Power BI đọc lại các tệp theo đường dẫn đã lưu. Nếu một lệnh xuất bị lỗi, hãy xuất lại đủ bộ trước khi làm mới để các bảng cùng phản ánh một lần nạp.
