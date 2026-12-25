@@ -1,11 +1,11 @@
 # NYC Yellow Taxi – Data Warehouse (CSC12107, Nhóm 1 – 23HTTT2)
 
-Môi trường phát triển dùng chung cho đồ án: **Source → Staging → DDS** trên một file DuckDB, điều phối bằng Mage, biến đổi và kiểm thử bằng dbt, báo cáo bằng Power BI (ODBC).
+Mage điều phối việc nạp dữ liệu vào DuckDB. dbt làm sạch, dựng và kiểm thử các bảng DDS. Power BI nhập dữ liệu từ các tệp Parquet xuất từ DDS.
 
 ```
-data/raw (parquet, csv, shp) ──► Mage ──► DuckDB: staging ─► quarantine ─► dds ─► Power BI (ODBC, read-only)
-                                   │            ▲      dbt build + dbt test   │
-                                   └──── etl (metadata: run_log, watermark) ──┘
+data/raw → Mage → staging → dbt → dds → xuất Parquet → Power BI (Import)
+             │               └──→ quarantine (dòng bị loại)
+             └──→ etl (nhật ký, watermark)
 ```
 
 Tất cả công cụ, trừ Power BI, chạy trong **một Docker image duy nhất**. Vì vậy máy của mọi thành viên dùng cùng phiên bản thư viện và cùng file `warehouse/nyc_taxi.duckdb`.
@@ -16,13 +16,12 @@ Tất cả công cụ, trừ Power BI, chạy trong **một Docker image duy nh�
 |---|---|---|
 | Mage | `mageai/mageai:0.9.81-python3.11` | Bản mới nhất có tag Python 3.11, đúng yêu cầu của GV |
 | Python | 3.11.18 (trong image) | Theo khuyến nghị của GV |
-| DuckDB (Python + CLI) | **1.5.6** | Dòng 1.5.x theo yêu cầu của GV. Python, CLI và ODBC dùng cùng một bản |
+| DuckDB (Python + CLI) | **1.5.6** | Python và CLI dùng cùng phiên bản DuckDB |
 | dbt-core / dbt-duckdb | 1.10.20 / 1.10.1 | Đúng bản Mage 0.9.81 tích hợp. Nâng dbt dễ làm hỏng dbt block của Mage |
 | pandas / pyarrow / numpy | 2.3.3 / 25.0.1 / 1.26.4 | Giữ nguyên theo Mage (Mage yêu cầu pandas<3, pyarrow<26) |
 | geopandas / pyproj / pyogrio | 1.1.4 / 3.7.2 / 0.12.1 | Đọc shapefile và đổi tọa độ sang WGS84. geopandas 1.2 cần numpy≥2 nên không dùng |
 | DuckDB extensions | `spatial`, `httpfs` (cài sẵn trong image) | `ST_Read`/`ST_Transform` cho `dim_zone`. Chạy không cần Internet |
-| DuckDB ODBC (Windows) | **v1.5.6.0**, 64-bit | Khớp DuckDB 1.5.6 để Power BI đọc được file |
-| Power BI Desktop | Bản 64-bit hiện hành (Microsoft Store) | Bắt buộc 64-bit để dùng driver ODBC amd64 |
+| Power BI Desktop | Bản 64-bit hiện hành (Microsoft Store) | Nhập các bảng DDS từ Parquet và xây dựng báo cáo |
 
 Toàn bộ phiên bản được ghim ở [docker/mage/requirements.txt](docker/mage/requirements.txt) và [docker/mage/Dockerfile](docker/mage/Dockerfile). Khi build, image so `pip check` với image gốc của Mage. Nếu phát sinh xung đột phụ thuộc mới thì build sẽ dừng.
 
@@ -67,7 +66,7 @@ Các block chạy nối tiếp, vì DuckDB chỉ cho một tiến trình ghi. M�
 | `dbt_dds` | `dbt_dds` | `dbt run --select dds`: 8 dimension và `fact_trip` (Người 3) |
 | `dbt_test` | `dbt_test` | **Lượt test 1:** `dbt test --exclude t12_etl_log_complete`. Danh sách test lỗi được ghi vào `error_message` |
 | `dbt_test_t12` | `dbt_test_t12` | **Lượt test 2:** `dbt test --select t12_etl_log_complete`, truyền `run_id` và danh sách tháng dự kiến. Chạy sau khi dòng `dbt_test` đã được ghi, để T12 kiểm tra được cả dòng đó |
-| `update_watermark` | `update_watermark` | Khi cả hai lượt đạt: đặt `etl.watermark.last_loaded_month` bằng tháng cuối của chuỗi tháng liên tục có trong staging, ghi log, **đóng kết nối ghi**, rồi mở file `read_only` từ một process khác để chứng minh khóa đã được nhả (Power BI Refresh được) |
+| `update_watermark` | `update_watermark` | Khi cả hai lượt đạt, cập nhật `etl.watermark.last_loaded_month` đến tháng cuối của chuỗi tháng liên tục trong staging, ghi log, đóng kết nối ghi rồi mở file ở chế độ `read_only` từ một tiến trình khác để kiểm tra việc nhả khóa |
 | `etl_run_summary` | — | In toàn bộ log của lần chạy, kèm đối soát số dòng theo tháng. **Pipeline báo lỗi ở block này** nếu có bước `failed` |
 
 **Khi có bước lỗi:** các bước phía sau vẫn chạy nhưng chỉ ghi `skipped` với lý do `upstream step failed: <bước>; watermark kept at <giá trị cũ>`. Watermark giữ nguyên, và `etl_run_summary` làm pipeline báo lỗi.
@@ -222,8 +221,9 @@ Thời gian chạy với Docker được cấp 8 GB RAM: `dbt seed` + `dbt run -
 │   ├── macros/                #   generate_schema_name: schema giữ đúng tên staging/dds/…
 │   └── profiles.yml           #   kết nối DuckDB (commit chung, không có bí mật)
 ├── warehouse/nyc_taxi.duckdb  # DW dùng chung (không commit)
-├── powerbi/                   # .pbix + hướng dẫn ODBC
-└── scripts/                   # check_env.py, download_tlc_data.py, windows/setup_duckdb_odbc.ps1
+├── warehouse/parquet/         # 9 tệp DDS xuất cho Power BI
+├── powerbi/                   # .pbix và hướng dẫn nhập Parquet
+└── scripts/                   # kiểm tra môi trường và tải dữ liệu nguồn
 ```
 
 | Người | Làm việc chủ yếu ở |
@@ -253,26 +253,22 @@ Bên trong container, repo nằm ở `/home/src` và DuckDB nằm ở `/home/src
 DuckDB chỉ cho phép **một tiến trình ghi** vào file tại một thời điểm. Đã kiểm thử trên Docker Desktop/Windows: khóa có hiệu lực giữa các container và giữa container với Windows. File không bị hỏng, nhưng tiến trình đến sau sẽ báo lỗi:
 
 - `Could not set lock on file ... Conflicting lock is held` nghĩa là có tiến trình khác đang ghi, ví dụ một pipeline Mage, `dbt run` hoặc `duckdb` CLI đang mở.
-- `Permission denied` khi Mage/dbt ghi nghĩa là **Power BI đang mở file**. Cần đóng Power BI Desktop hoặc chờ Refresh xong.
+- Nếu gặp `Permission denied`, kiểm tra quyền ghi và các tiến trình đang giữ file DuckDB.
 
 Cách làm:
 1. Trong code Python của Mage, luôn mở DuckDB bằng `with connect() as con:` (từ `mage_taxi.utils.etl.settings`, cùng thiết lập bộ nhớ với dbt) hoặc `with DuckDB.with_config(...) as loader:` để nhả khóa ngay sau khi dùng. Các block ghi DuckDB trong cùng một pipeline phải nối tiếp nhau, không chạy song song.
 2. Không chạy `dbt run` từ CLI trong lúc một pipeline Mage đang ghi.
-3. Chỉ Refresh Power BI **sau khi** ETL và dbt test đã xong. Power BI chỉ mở file ở chế độ `read_only`.
+3. Chờ pipeline Mage hoàn tất và các kiểm thử dbt đạt trước khi xuất DDS sang Parquet.
 
 ## 6. Power BI
 
-Xem [powerbi/README.md](powerbi/README.md). Tóm tắt:
+Power BI dùng **Import** để đọc `fact_trip.parquet` và 8 bảng chiều trong `warehouse/parquet/`. Sau mỗi lần cập nhật kho dữ liệu, xuất lại đủ 9 tệp rồi chọn **Refresh** trong Power BI Desktop. Bước xuất Parquet thực hiện riêng sau pipeline Mage.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\windows\setup_duckdb_odbc.ps1
-```
-
-Script cài DuckDB ODBC v1.5.6.0 (cần đồng ý UAC), tạo User DSN `NYC_Taxi_DW` trỏ tới `warehouse\nyc_taxi.duckdb` ở chế độ `read_only`, rồi thử kết nối.
+Xem [hướng dẫn xuất DDS và nhập Parquet vào Power BI](powerbi/README.md).
 
 ## 7. Đổi phiên bản
 
-Phải đổi **đồng bộ** ở cả 4 nơi: `.env` (`DUCKDB_VERSION`), `docker/mage/requirements.txt`, `scripts/windows/setup_duckdb_odbc.ps1` (`$OdbcVersion`) và bảng ở mục 1. Sau đó chạy `docker compose build` và `check_env.py`.
+Khi đổi phiên bản DuckDB, cập nhật đồng bộ `.env` (`DUCKDB_VERSION`), `docker/mage/requirements.txt` và bảng ở mục 1. Sau đó chạy `docker compose build` và `check_env.py`.
 
 ## 8. Sự cố thường gặp
 
